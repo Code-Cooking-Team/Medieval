@@ -6,7 +6,15 @@ import { type Renderer } from '+game/Renderer'
 import { pickCliffShelfTop } from '+game/renderer/lib/createCliffShelfGeometry'
 import { type Position } from '+game/types'
 
-import { InstancedMesh, Matrix3, Matrix4, Raycaster, Vector2, Vector3 } from 'three'
+import {
+    BatchedMesh,
+    InstancedMesh,
+    Matrix3,
+    Matrix4,
+    Raycaster,
+    Vector2,
+    Vector3,
+} from 'three'
 
 export class RaycastFinder {
     constructor(
@@ -74,6 +82,10 @@ export class RaycastFinder {
         if (hit.object instanceof InstancedMesh && hit.instanceId !== undefined) {
             const instance = new Matrix4()
             hit.object.getMatrixAt(hit.instanceId, instance)
+            transform.multiply(instance)
+        } else if (hit.object instanceof BatchedMesh && hit.batchId !== undefined) {
+            const instance = new Matrix4()
+            hit.object.getMatrixAt(hit.batchId, instance)
             transform.multiply(instance)
         }
         const normal = hit.face.normal

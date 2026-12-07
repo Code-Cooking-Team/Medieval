@@ -5,11 +5,12 @@ import { type World } from '+game/world/World'
 import { seededRandom } from '+helpers/random'
 
 import {
+    BatchedMesh,
+    type Box3,
     type BufferGeometry,
     Color,
     Float32BufferAttribute,
     Group,
-    InstancedMesh,
     type Intersection,
     LinearSRGBColorSpace,
     Mesh,
@@ -75,12 +76,17 @@ function rockGeometry(variant: number, width: number, height: number) {
     return geometry
 }
 
+const INITIAL_ROCK_CAPACITY = 128
+
 export class TerrainRocks {
     public readonly group = new Group()
     private readonly cliffs: Mesh<BufferGeometry, MeshStandardNodeMaterial>
     private readonly shelves: Mesh<BufferGeometry, MeshStandardNodeMaterial>
     private shelfRevision: number
-    private readonly batches: InstancedMesh[]
+    private readonly batch: BatchedMesh
+    private readonly geometryIds: number[]
+    private readonly variantBounds: Box3[]
+    private readonly instanceIds: number[] = []
 
     constructor(
         private readonly world: World,
@@ -97,18 +103,30 @@ export class TerrainRocks {
         this.shelfRevision = world.cliffRevision
         this.group.add(this.cliffs, this.shelves)
         const [width, height] = world.getSize()
-        this.batches = rockProfiles.map((_, variant) => {
-            const batch = new InstancedMesh(
-                rockGeometry(variant, width, height),
-                groundMaterial,
-                64,
-            )
-            batch.castShadow = true
-            batch.receiveShadow = true
-            batch.raycast = () => {}
-            this.group.add(batch)
-            return batch
-        })
+        const geometries = rockProfiles.map((_, variant) =>
+            rockGeometry(variant, width, height),
+        )
+        const maxVertexCount = geometries.reduce(
+            (sum, geometry) => sum + geometry.getAttribute('position').count,
+            0,
+        )
+        const maxIndexCount = geometries.reduce(
+            (sum, geometry) => sum + (geometry.index?.count ?? 0),
+            0,
+        )
+        this.batch = new BatchedMesh(
+            INITIAL_ROCK_CAPACITY,
+            maxVertexCount,
+            maxIndexCount,
+            groundMaterial,
+        )
+        this.batch.castShadow = true
+        this.batch.receiveShadow = true
+        this.batch.raycast = () => {}
+        this.variantBounds = geometries.map((geometry) => geometry.boundingBox!.clone())
+        this.geometryIds = geometries.map((geometry) => this.batch.addGeometry(geometry))
+        for (const geometry of geometries) geometry.dispose()
+        this.group.add(this.batch)
     }
 
     public raycast(raycaster: Raycaster) {
@@ -117,10 +135,8 @@ export class TerrainRocks {
             this.shelves.updateWorldMatrix(true, false)
             Mesh.prototype.raycast.call(this.shelves, raycaster, hits)
         }
-        for (const batch of this.batches) {
-            batch.updateWorldMatrix(true, false)
-            InstancedMesh.prototype.raycast.call(batch, raycaster, hits)
-        }
+        this.batch.updateWorldMatrix(true, false)
+        BatchedMesh.prototype.raycast.call(this.batch, raycaster, hits)
         return hits
     }
 
@@ -136,7 +152,7 @@ export class TerrainRocks {
         const color = new Color()
         const groundTint = new Color()
         const transform = new Object3D()
-        for (const batch of this.batches) batch.count = 0
+        let count = 0
         this.world.forEachTile((tile, [x, y]) => {
             if (!(tile instanceof RockTile)) return
             const random = seededRandom(
@@ -146,29 +162,13 @@ export class TerrainRocks {
             )
             const variant =
                 tile.rockSize === 1 ? 0 : Math.floor(random(1, rockProfiles.length))
-            let batch = this.batches[variant]!
-            if (batch.count === batch.instanceMatrix.count) {
-                const expanded = new InstancedMesh(
-                    batch.geometry,
-                    batch.material,
-                    batch.count * 2,
-                )
-                expanded.count = batch.count
-                expanded.instanceMatrix.array.set(batch.instanceMatrix.array)
-                expanded.setColorAt(0, color)
-                expanded.instanceColor!.array.set(batch.instanceColor!.array)
-                expanded.castShadow = batch.castShadow
-                expanded.receiveShadow = batch.receiveShadow
-                expanded.raycast = batch.raycast
-                this.group.remove(batch)
-                batch.dispose()
-                this.group.add(expanded)
-                this.batches[variant] = batch = expanded
+            if (count === this.batch.maxInstanceCount) {
+                this.batch.setInstanceCount(this.batch.maxInstanceCount * 2)
             }
 
             const center = (tile.rockSize - 1) / 2
             const scale = tile.rockSize / 2
-            const bounds = batch.geometry.boundingBox!
+            const bounds = this.variantBounds[variant]!
             const radius =
                 scale *
                 Math.hypot(
@@ -211,22 +211,30 @@ export class TerrainRocks {
                 .setHex(0x595852, LinearSRGBColorSpace)
                 .lerp(groundTint, 0.32)
                 .multiplyScalar(random(0.78, 1.1))
-            batch.setMatrixAt(batch.count, transform.matrix)
-            batch.setColorAt(batch.count, color)
-            batch.count++
+
+            const geometryId = this.geometryIds[variant]!
+            let instanceId: number
+            if (count < this.instanceIds.length) {
+                instanceId = this.instanceIds[count]!
+                this.batch.setGeometryIdAt(instanceId, geometryId)
+                this.batch.setVisibleAt(instanceId, true)
+            } else {
+                instanceId = this.batch.addInstance(geometryId)
+                this.instanceIds.push(instanceId)
+            }
+            this.batch.setMatrixAt(instanceId, transform.matrix)
+            this.batch.setColorAt(instanceId, color)
+            count++
         })
-        for (const batch of this.batches) {
-            batch.instanceMatrix.needsUpdate = true
-            if (batch.instanceColor) batch.instanceColor.needsUpdate = true
-            batch.computeBoundingSphere()
+        for (let i = count; i < this.instanceIds.length; i++) {
+            this.batch.setVisibleAt(this.instanceIds[i]!, false)
         }
+        this.batch.computeBoundingBox()
+        this.batch.computeBoundingSphere()
     }
 
     public dispose() {
-        for (const batch of this.batches) {
-            batch.geometry.dispose()
-            batch.dispose()
-        }
+        this.batch.dispose()
         this.cliffs.geometry.dispose()
         this.shelves.geometry.dispose()
     }
