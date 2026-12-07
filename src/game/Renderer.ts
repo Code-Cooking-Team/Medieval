@@ -96,13 +96,14 @@ export class Renderer {
         this.gpu.xr.enabled = true
         this.gpu.info.autoReset = false
 
+        this.ground = new GroundRenderer(this.game)
         this.environment = new EnvironmentRenderer(
             this.game,
             this.scene,
             this.rtsCamera.camera,
+            this.ground,
         )
 
-        this.ground = new GroundRenderer(this.game)
         this.water = new WaterRenderer(this.game.world, this.environment.skyColors)
         this.basicRendererList.push(this.environment, this.water)
     }
@@ -116,6 +117,13 @@ export class Renderer {
         this.gpuReady = this.gpu.init()
         await this.gpuReady
         if (this.destroyed) return
+
+        const context = this.gpu.getContext()
+        const maxShadowTextureSize =
+            context instanceof WebGL2RenderingContext
+                ? (context.getParameter(context.MAX_TEXTURE_SIZE) as number)
+                : Infinity
+        this.environment.initShadows(maxShadowTextureSize)
 
         this.showcase = showcase
         if (showcase || config.postProcessing.postprocessingEnabled) {
@@ -375,11 +383,11 @@ export class Renderer {
         const elapsedTime = this.clock.getElapsed()
         const clockInfo: ClockInfo = { deltaTime, elapsedTime }
 
-        this.basicRendererList.forEach((renderer) => renderer.render(clockInfo))
         this.actorRendererList.forEach((renderer) =>
             renderer.render(clockInfo, this.rtsCamera.camera),
         )
         this.rtsCamera.render(clockInfo)
+        this.basicRendererList.forEach((renderer) => renderer.render(clockInfo))
         this.updateOcclusionDitherTargets()
         if (this.portrait) {
             const { view, actor } = this.portrait

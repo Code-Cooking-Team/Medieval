@@ -33,7 +33,6 @@ import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { BasicRenderer } from './lib/BasicRenderer'
 import { createWordPlane } from './lib/createWordPlane'
-import { applyOcclusionDither } from './lib/occlusionDither'
 import { raycastGround } from './lib/raycastGround'
 import { TerrainRocks } from './lib/TerrainRocks'
 import colorUrl from './textures/test4color.png'
@@ -64,21 +63,20 @@ export class GroundRenderer extends BasicRenderer {
             new BufferAttribute(new Float32Array(count * 3), 3),
         )
 
-        this.groundMaterial = applyOcclusionDither(
-            new MeshStandardNodeMaterial({
-                side: DoubleSide,
-                metalness: 0.1,
-                roughness: 0.9,
-                vertexColors: true,
-                flatShading: true,
-            }),
-        )
+        this.groundMaterial = new MeshStandardNodeMaterial({
+            side: DoubleSide,
+            metalness: 0.1,
+            roughness: 0.9,
+            vertexColors: true,
+            flatShading: true,
+        })
 
         if (config.renderer.texture) {
             this.loadGroundTextures()
         }
 
         this.groundMesh = new Mesh(this.geometry, this.groundMaterial)
+        this.groundMesh.castShadow = true
         this.groundMesh.receiveShadow = true
         this.group.add(this.groundMesh)
         this.rocks = new TerrainRocks(

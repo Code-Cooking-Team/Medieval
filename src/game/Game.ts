@@ -38,6 +38,7 @@ import { type WildlifeJSON, WildlifePopulation } from './world/WildlifePopulatio
 import { type WordJSON, World } from './world/World'
 
 const DAY_MINUTES = 24 * 60
+const REAL_MS_PER_GAME_MINUTE = 2000
 const MEAL_MINUTES = [8 * 60, 12 * 60, 18 * 60]
 const BUILDING_APRON_RADIUS = 5
 const constructionApproachOffsets: Position[] = [
@@ -119,9 +120,9 @@ export class Game {
     }
 
     public tick(deltaMs = config.core.tickTime): void {
-        // One real second is one game minute.
+        // Two real seconds equal one game minute.
         const previous = this.clockMinutes
-        const next = previous + deltaMs / 1000
+        const next = previous + deltaMs / REAL_MS_PER_GAME_MINUTE
         this.setTimeOfDay(next)
         if (Number.isFinite(next) && next > previous) {
             let meals = 0

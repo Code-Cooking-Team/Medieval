@@ -38,16 +38,16 @@ function getHearthLights(renderer: GuildhallRenderer) {
 
 describe('GuildhallRenderer hearth shadows', () => {
     const originalLight = config.renderer.light
-    const originalShadow = config.renderer.shadow
+    const originalShadowType = config.renderer.shadowType
 
     afterEach(() => {
         config.renderer.light = originalLight
-        config.renderer.shadow = originalShadow
+        config.renderer.shadowType = originalShadowType
     })
 
     it('uses a fixed SpotLight shadow pool plus shadowless clustered PointLights without toggling castShadow', () => {
         config.renderer.light = true
-        config.renderer.shadow = true
+        config.renderer.shadowType = 'single'
         const { renderer } = createTestSetup([[20, 20]])
 
         const ts = config.renderer.tileSize
@@ -93,7 +93,7 @@ describe('GuildhallRenderer hearth shadows', () => {
 
     it('assigns at most 2 pooled shadow SpotLights to the closest visible Guildhalls', () => {
         config.renderer.light = true
-        config.renderer.shadow = true
+        config.renderer.shadowType = 'single'
         const { renderer } = createTestSetup([
             [14, 20],
             [26, 20],

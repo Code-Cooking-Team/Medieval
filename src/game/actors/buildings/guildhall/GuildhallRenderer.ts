@@ -135,7 +135,7 @@ export class GuildhallRenderer extends InstancedBuildingRenderer<GuildhallActor>
                 Math.PI * 0.44,
                 0.6,
             )
-            light.castShadow = config.renderer.shadow
+            light.castShadow = config.renderer.shadowType !== 'off'
             light.visible = true
             light.shadow.autoUpdate = false
             light.shadow.mapSize.setScalar(HEARTH_SHADOW_MAP_SIZE)
@@ -163,7 +163,7 @@ export class GuildhallRenderer extends InstancedBuildingRenderer<GuildhallActor>
     private updateHearthShadows(camera?: Camera) {
         const ts = config.renderer.tileSize
         const fullClusteredIntensity = HEARTH_CLUSTERED_INTENSITY * ts ** 2
-        const enabled = config.renderer.light && config.renderer.shadow
+        const enabled = config.renderer.light && config.renderer.shadowType !== 'off'
 
         // Default every Guildhall's clustered PointLight to full brightness;
         // active shadow slots below smoothly cross-fade it down so total light stays constant.

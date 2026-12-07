@@ -94,6 +94,7 @@ export class TerrainRocks {
         groundMaterial: MeshStandardNodeMaterial,
     ) {
         this.cliffs = new Mesh(createCliffGeometry(world, tileSize), groundMaterial)
+        this.cliffs.castShadow = true
         this.cliffs.receiveShadow = true
         this.cliffs.raycast = () => {}
         this.shelves = new Mesh(createCliffShelfGeometry(world, tileSize), groundMaterial)

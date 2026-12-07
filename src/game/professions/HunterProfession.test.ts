@@ -1,4 +1,3 @@
-import { expect, test } from 'bun:test'
 import '+game/actors'
 import { GuildhallActor } from '+game/actors/buildings/guildhall/GuildhallActor'
 import { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
@@ -11,6 +10,8 @@ import { NaturePlayer } from '+game/player/NaturePlayer'
 import { ActorType } from '+game/types'
 import { Tile, WallTile } from '+game/world/Tile'
 import { World } from '+game/world/World'
+
+import { expect, test } from 'bun:test'
 
 import { type HunterProfession } from './HunterProfession'
 
@@ -244,7 +245,7 @@ test('restores the clock and starts new hunts only during daytime', () => {
     const { game, hunter, deer } = fixture()
     const prey = deer()
     game.setTimeOfDay(23 * 60 + 30)
-    game.tick(60_000)
+    game.tick(120_000)
     expect(game.timeOfDay).toBe(30)
     expect(hunter.preyId).toBeUndefined()
 
@@ -272,24 +273,24 @@ test('meals use one meat per living human from their own stores', () => {
     hall.meatStock = 2
 
     game.setTimeOfDay(7 * 60 + 59)
-    game.tick(1_000)
+    game.tick(2_000)
     expect(hut.meatStock).toBe(1)
     expect(hall.meatStock).toBe(2)
     game.tick()
     expect(hut.meatStock).toBe(1)
 
     game.setTimeOfDay(11 * 60 + 59)
-    game.tick(1_000)
+    game.tick(2_000)
     expect(hut.meatStock).toBe(0)
     expect(hall.meatStock).toBe(1)
 
     hall.collectMeat(4)
-    game.tick(20 * 60 * 1_000)
+    game.tick(20 * 60 * 2_000)
     expect(hall.meatStock).toBe(1)
 
     game.setTimeOfDay(11 * 60 + 59)
     expect(hall.meatStock).toBe(1)
-    game.tick(1_000)
+    game.tick(2_000)
     expect(hall.meatStock).toBe(0)
     expect(otherHut.meatStock).toBe(5)
 })
