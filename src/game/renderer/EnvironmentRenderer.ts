@@ -18,11 +18,16 @@ import { SkyRenderer } from './SkyRenderer'
 import hdrUrl from './textures/bg.jpg'
 
 const SHADOW_SCALE = 3
+const NIGHT_ENVIRONMENT_INTENSITY = 0.12
 
 export class EnvironmentRenderer extends BasicRenderer {
     // Three.js used to multiply these light intensities by PI.
     public readonly sun = new DirectionalLight(0xfff2c7, 3.2 * Math.PI)
     private readonly sky = new SkyRenderer()
+    public readonly skyColors = {
+        zenith: this.sky.zenith,
+        horizon: this.sky.horizon,
+    }
     private readonly fog = new Fog(this.sky.horizon)
     private sunTarget = new Object3D()
     private environmentMap?: Texture
@@ -78,6 +83,7 @@ export class EnvironmentRenderer extends BasicRenderer {
             this.sunTarget.position.set(0, 0, 0)
             this.sun.color.setHex(0xfff2c7)
             this.ambient.color.setHex(0xdae6e8)
+            this.scene.environmentIntensity = 1
             this.updateSky()
             return
         }
@@ -85,6 +91,8 @@ export class EnvironmentRenderer extends BasicRenderer {
         const time = ((this.game.timeOfDay / 60 - 12) / 24) * 2 * Math.PI
         const daylight = Math.max(0, Math.cos(time))
         this.sun.intensity = 3.2 * Math.PI * daylight
+        this.scene.environmentIntensity =
+            NIGHT_ENVIRONMENT_INTENSITY + (1 - NIGHT_ENVIRONMENT_INTENSITY) * daylight
 
         this.sun.position.x = this.camera.position.x + Math.sin(time * 1) * 50
         this.sun.position.y = Math.cos(time) * 50
@@ -130,6 +138,7 @@ export class EnvironmentRenderer extends BasicRenderer {
     public destroy() {
         this.sky.destroy()
         this.scene.environment = null
+        this.scene.environmentIntensity = 1
         this.environmentMap?.dispose()
         this.environmentMap = undefined
         this.sun.shadow.dispose()

@@ -4,8 +4,24 @@ import { expandWaterFootprint, isWaterfall, SHORE_OVERLAP } from '+game/world/wa
 import type { RiverSection, WaterRegion } from '+game/world/water'
 import type { World } from '+game/world/World'
 
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh } from 'three'
-import { attribute, Fn, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh } from 'three'
+import {
+    attribute,
+    cameraPosition,
+    color,
+    Fn,
+    mix,
+    normalView,
+    normalWorld,
+    positionGeometry,
+    positionViewDirection,
+    positionWorld,
+    reflect,
+    sin,
+    smoothstep,
+    uniform,
+    vec3,
+} from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { BasicRenderer } from './lib/BasicRenderer'
@@ -14,27 +30,42 @@ const RIVER_VERTEX_SPACING = 0.8
 const MAX_WAVE_HEIGHT = 0.22
 const MAX_FALL_WARP = 0.16
 const FALL_VERTICAL_FACTOR = 0.65
+const WATER_BASE_COLOR = 0x3b5a63
+const WATERFALL_FOAM_COLOR = 0xeef6fa
+const DEFAULT_SKY_ZENITH = 0x518dcc
+const DEFAULT_SKY_HORIZON = 0x9da99b
+
+export interface WaterSkyColors {
+    zenith: Color
+    horizon: Color
+}
 
 export class WaterRenderer extends BasicRenderer {
     private readonly geometries: BufferGeometry[] = []
     private readonly elapsedTime = uniform(0)
+    private readonly skyZenith = uniform(new Color(DEFAULT_SKY_ZENITH))
+    private readonly skyHorizon = uniform(new Color(DEFAULT_SKY_HORIZON))
     private readonly material = new MeshStandardNodeMaterial({
-        color: 0xa2d3e8,
+        color: WATER_BASE_COLOR,
         side: DoubleSide,
-        roughness: 0.24,
-        metalness: 0.575,
+        roughness: 0.08,
+        metalness: 0.45,
         flatShading: true,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.62,
         depthWrite: false,
     })
     private readonly materials = [this.material, this.material]
 
-    constructor(world: World) {
+    constructor(
+        world: World,
+        private readonly sky?: WaterSkyColors,
+    ) {
         super()
         const scale = config.renderer.tileSize
         const time = this.elapsedTime
         const falling = attribute('falling', 'float')
+        const foamSpread = attribute('foam', 'float')
         this.material.positionNode = Fn(() => {
             const { x, y, z } = positionGeometry.div(scale).toVar()
             // Crossing ripples use map coordinates, including across ribbon joins.
@@ -56,10 +87,11 @@ export class WaterRenderer extends BasicRenderer {
                 x.mul(1.55).sub(z.mul(1.7)).add(time.mul(1.4)),
             ).mul(0.031)
             const wave = rippleX.add(rippleZ).add(rippleDiagonal)
-            const fallWarp = sin(y.mul(1.45).add(time.mul(4.2)).add(x.mul(0.8)))
-                .mul(sin(y.mul(0.72).add(time.mul(2.7)).add(z.mul(1.1))))
+            const churnWeight = falling.max(foamSpread.mul(0.35))
+            const fallWarp = sin(y.mul(1.45).add(time.mul(8.5)).add(x.mul(0.8)))
+                .mul(sin(y.mul(0.72).add(time.mul(6.2)).add(z.mul(1.1))))
                 .mul(MAX_FALL_WARP)
-                .mul(falling)
+                .mul(churnWeight)
                 .toVar()
             const offset = vec3(
                 fallWarp,
@@ -68,6 +100,50 @@ export class WaterRenderer extends BasicRenderer {
             )
             return positionGeometry.add(offset.mul(scale))
         })()
+
+        const fresnel = normalView
+            .dot(positionViewDirection)
+            .abs()
+            .saturate()
+            .oneMinus()
+            .pow(2)
+        const waterCoords = positionGeometry.div(scale)
+        const reflected = reflect(
+            positionWorld.sub(cameraPosition).normalize(),
+            normalWorld,
+        )
+        const skyReflection = mix(
+            this.skyHorizon,
+            this.skyZenith,
+            smoothstep(0, 0.75, reflected.y.max(0)),
+        )
+        const skyMix = mix(0.5, 0.82, fresnel)
+        const waterTint = mix(color(WATER_BASE_COLOR), skyReflection, skyMix)
+        const slope = normalWorld.y.abs().oneMinus().saturate()
+        const steepness = smoothstep(0.12, 0.58, slope)
+        const facetTilt = normalWorld.x.abs().add(normalWorld.z.abs()).saturate()
+        const pulse = sin(time.mul(11).add(waterCoords.y.mul(1.1)))
+            .mul(0.5)
+            .add(0.5)
+            .mul(0.6)
+            .add(
+                sin(time.mul(16).add(waterCoords.x.mul(0.7)).sub(waterCoords.z.mul(0.7)))
+                    .mul(0.5)
+                    .add(0.5)
+                    .mul(0.4),
+            )
+        const facetChurn = facetTilt.mul(0.55).add(pulse.mul(0.45))
+        const dropStrength = mix(0.32, 0.78, steepness)
+        const foam = foamSpread
+            .saturate()
+            .mul(mix(0.48, dropStrength, falling.saturate()))
+            .mul(mix(0.55, 1.15, facetChurn))
+            .saturate()
+
+        this.material.colorNode = mix(waterTint, color(WATERFALL_FOAM_COLOR), foam)
+        this.material.metalnessNode = mix(mix(0.45, 0.72, fresnel), 0.06, foam)
+        this.material.roughnessNode = mix(mix(0.08, 0.02, fresnel), 0.55, foam)
+        this.material.opacityNode = mix(mix(0.62, 0.86, fresnel), 0.84, foam)
 
         const size = world.getSize()
         for (const region of world.waterRegions) {
@@ -79,6 +155,10 @@ export class WaterRenderer extends BasicRenderer {
 
     public render({ elapsedTime }: ClockInfo) {
         this.elapsedTime.value = elapsedTime
+        if (this.sky) {
+            this.skyZenith.value.copy(this.sky.zenith)
+            this.skyHorizon.value.copy(this.sky.horizon)
+        }
     }
 
     public destroy() {
@@ -264,11 +344,39 @@ function createSurface(
             3,
         ),
     )
-    const vertexFalling = new Float32BufferAttribute(vertices.length / 3, 1)
+    const vertexCount = vertices.length / 3
+    const vertexFalling = new Float32BufferAttribute(vertexCount, 1)
+    const foamValues = new Float32Array(vertexCount)
     for (let vertex = 0; vertex < fallingVertices.length; vertex++) {
-        if (fallingVertices[vertex]) vertexFalling.setX(vertex, 1)
+        if (fallingVertices[vertex]) {
+            vertexFalling.setX(vertex, 1)
+            foamValues[vertex] = 1
+        }
+    }
+    if (fallingVertices.length) {
+        const spreadPass = (minSource: number, target: number) => {
+            const next = foamValues.slice()
+            for (let i = 0; i < indices.length; i += 3) {
+                const a = indices[i]!
+                const b = indices[i + 1]!
+                const c = indices[i + 2]!
+                if (
+                    foamValues[a]! >= minSource ||
+                    foamValues[b]! >= minSource ||
+                    foamValues[c]! >= minSource
+                ) {
+                    if (next[a]! < target) next[a] = target
+                    if (next[b]! < target) next[b] = target
+                    if (next[c]! < target) next[c] = target
+                }
+            }
+            foamValues.set(next)
+        }
+        spreadPass(0.99, 0.58)
+        spreadPass(0.5, 0.24)
     }
     geometry.setAttribute('falling', vertexFalling)
+    geometry.setAttribute('foam', new Float32BufferAttribute(foamValues, 1))
     geometry.setIndex(indices)
     geometry.computeBoundingSphere()
     const fallDisplacement = fallingVertices.length

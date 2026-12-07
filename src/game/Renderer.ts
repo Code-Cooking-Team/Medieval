@@ -94,7 +94,7 @@ export class Renderer {
         )
 
         this.ground = new GroundRenderer(this.game)
-        this.water = new WaterRenderer(this.game.world)
+        this.water = new WaterRenderer(this.game.world, this.environment.skyColors)
         this.basicRendererList.push(this.environment, this.water)
     }
 

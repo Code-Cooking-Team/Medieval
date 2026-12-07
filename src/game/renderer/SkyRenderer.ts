@@ -49,6 +49,7 @@ export class SkyRenderer {
     private readonly material = new NodeMaterial()
 
     public readonly mesh = new Mesh(this.geometry, this.material)
+    public readonly zenith = this.uniforms.zenith.value
     public readonly horizon = this.uniforms.horizon.value
 
     constructor() {
