@@ -85,6 +85,7 @@ export function applyGuildhallFlame(model: Group) {
         material ??= createFlameMaterial(min.y, Math.max(max.y - min.y, 0.0001))
         node.material = material
         node.castShadow = false
+        node.receiveShadow = false
     })
     return model
 }

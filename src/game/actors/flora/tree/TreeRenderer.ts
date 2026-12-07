@@ -1,6 +1,7 @@
 import { config } from '+config'
 import { TREE_BARK_COLOR } from '+game/const'
 import { type Game } from '+game/Game'
+import { applyOcclusionDither } from '+game/renderer/lib/occlusionDither'
 import { ActorType, type ClockInfo, type Renderable } from '+game/types'
 import { seededRandom } from '+helpers/random'
 import { updateObjectPosition } from '+helpers/three'
@@ -13,13 +14,13 @@ import {
     Group,
     InstancedMesh,
     LinearSRGBColorSpace,
-    MeshStandardMaterial,
     Object3D,
     Quaternion,
     SphereGeometry,
     Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { type TreeActor } from './TreeActor'
 
@@ -86,18 +87,22 @@ export class TreeRenderer implements Renderable {
 
     // Both meshes share a pivot at the base of the trunk.
     private models = [0, 1, 2, 3].map(createTreeModel)
-    private boughMaterial = new MeshStandardMaterial({
-        color: new Color().setHex(TREE_BARK_COLOR, LinearSRGBColorSpace),
-        metalness: 0.8,
-        roughness: 1,
-    })
+    private boughMaterial = applyOcclusionDither(
+        new MeshStandardNodeMaterial({
+            color: new Color().setHex(TREE_BARK_COLOR, LinearSRGBColorSpace),
+            metalness: 0.8,
+            roughness: 1,
+        }),
+    )
 
-    private coronaMaterial = new MeshStandardMaterial({
-        color: new Color().setHex(0x2c420b, LinearSRGBColorSpace),
-        metalness: 0.8,
-        roughness: 0.9,
-        flatShading: true,
-    })
+    private coronaMaterial = applyOcclusionDither(
+        new MeshStandardNodeMaterial({
+            color: new Color().setHex(0x2c420b, LinearSRGBColorSpace),
+            metalness: 0.8,
+            roughness: 0.9,
+            flatShading: true,
+        }),
+    )
 
     public group = new Group()
     private dummy = new Object3D()
@@ -110,7 +115,7 @@ export class TreeRenderer implements Renderable {
 
     constructor(public game: Game) {}
 
-    private createMesh(geometry: BufferGeometry, material: MeshStandardMaterial) {
+    private createMesh(geometry: BufferGeometry, material: MeshStandardNodeMaterial) {
         const mesh = new InstancedMesh(geometry, material, this.capacity)
         mesh.count = 0
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)

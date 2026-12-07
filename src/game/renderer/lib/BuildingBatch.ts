@@ -1,6 +1,7 @@
 import { DynamicDrawUsage, InstancedMesh, Matrix4, type Object3D } from 'three'
 
 import { type BuildingPrimitive } from './BuildingModel'
+import { toOcclusionDitherMaterial } from './occlusionDither'
 
 export interface BuildingSlot {
     index: number
@@ -68,7 +69,7 @@ export class BuildingBatch {
     private createMesh(capacity: number) {
         const mesh = new InstancedMesh(
             this.source.geometry,
-            this.source.material,
+            toOcclusionDitherMaterial(this.source.material),
             capacity,
         )
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)

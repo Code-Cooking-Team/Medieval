@@ -36,6 +36,7 @@ export const { config, resetConfig, saveConfig } = createConfig({
         dayAndNightMode: true,
         shadow: true,
         shadowResolution: select('1280', ['512', '1024', '1280', '2048', '4096']),
+        occlusionDither: true,
         treeWaving: true,
         light: true,
         diagonals: 'random' as Diagonals,

@@ -16,6 +16,7 @@ import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js'
 import { WebGPURenderer } from 'three/webgpu'
 
 import { actorRenderers, basicRenderers } from './actors'
+import { isHumanActor } from './actors/helpers'
 import { type Actor } from './core/Actor'
 import { RTSCamera } from './core/RTSCamera'
 import { type Game } from './Game'
@@ -25,6 +26,10 @@ import { GamePostProcessing } from './renderer/GamePostProcessing'
 import { GroundRenderer } from './renderer/GroundRenderer'
 import { type ActorRenderer } from './renderer/lib/ActorRenderer'
 import { type BasicRenderer } from './renderer/lib/BasicRenderer'
+import {
+    type OcclusionTarget,
+    updateOcclusionDither,
+} from './renderer/lib/occlusionDither'
 import { SelectionPortraitRenderer } from './renderer/SelectionPortraitRenderer'
 import { StandingSurfaceRenderer } from './renderer/StandingSurfaceRenderer'
 import { WaterRenderer } from './renderer/WaterRenderer'
@@ -375,6 +380,7 @@ export class Renderer {
             renderer.render(clockInfo, this.rtsCamera.camera),
         )
         this.rtsCamera.render(clockInfo)
+        this.updateOcclusionDitherTargets()
         if (this.portrait) {
             const { view, actor } = this.portrait
             const source = this.actorRendererList
@@ -399,6 +405,38 @@ export class Renderer {
         )
         if (this.postProcessing.depthOfFieldEnabled) this.updateDepthOfField(clockInfo)
         this.postProcessing.render()
+    }
+
+    private updateOcclusionDitherTargets() {
+        const camera = this.rtsCamera.camera
+        if (!config.renderer.occlusionDither) {
+            updateOcclusionDither(false, [], camera.position)
+            return
+        }
+
+        const tileSize = config.renderer.tileSize
+        const radius = tileSize * 1.4
+        const selected = new Set(this.player.selectedActors)
+        const targets: OcclusionTarget[] = []
+        const rendererByType = new Map(
+            this.actorRendererList.map((renderer) => [renderer.actorType, renderer]),
+        )
+
+        for (const actor of this.game.actors) {
+            if (!isHumanActor(actor) || actor.player !== this.player || actor.isDead())
+                continue
+            const model = rendererByType.get(actor.type)?.getPortraitModel(actor)
+            if (!model) continue
+            const position = model.getWorldPosition(new Vector3())
+            position.y += tileSize * 0.9
+            targets.push({
+                position,
+                radius,
+                priority: selected.has(actor) ? 1 : 0,
+            })
+        }
+
+        updateOcclusionDither(true, targets, camera.position)
     }
 
     private updateDepthOfField(clockInfo: ClockInfo) {
