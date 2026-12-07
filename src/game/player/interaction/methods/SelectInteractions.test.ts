@@ -20,6 +20,7 @@ function withSelectionCanvas(
         player: HumanPlayer,
         unit: HumanActor,
         hints: () => ControlHints | undefined,
+        view: { camera: PerspectiveCamera; targets: Mesh[] },
     ) => void,
     Building: typeof WoodCampActor | typeof ConstructionSiteActor = WoodCampActor,
 ) {
@@ -38,12 +39,12 @@ function withSelectionCanvas(
     const buildingTarget = new Mesh(new BoxGeometry())
     buildingTarget.position.set(2, 0, -10)
     buildingTarget.userData.actor = building
+    const camera = new PerspectiveCamera(60, window.innerWidth / window.innerHeight)
+    const targets = [target, buildingTarget]
     const renderer = {
         webGLRenderer: { domElement: canvas },
-        rtsCamera: {
-            camera: new PerspectiveCamera(60, window.innerWidth / window.innerHeight),
-        },
-        getInteractionObjectList: () => [target, buildingTarget],
+        rtsCamera: { camera },
+        getInteractionObjectList: () => targets,
         pickStandingSurfaceMarker: () => undefined,
         getStandingSurfaceHit: () => undefined,
         groundDistance: () => 20,
@@ -55,7 +56,7 @@ function withSelectionCanvas(
     interactions.enable()
 
     try {
-        check(canvas, player, unit, () => hints)
+        check(canvas, player, unit, () => hints, { camera, targets })
     } finally {
         interactions.disable()
         canvas.remove()
@@ -83,6 +84,35 @@ test.each([0, 1])('box-selects a unit with %i pointer moves before release', (mo
         expect(player.selectedActors).toEqual([unit])
     })
 })
+
+test.each([0, 1])(
+    'box-selects both units with reversed depth and %i pointer moves before release',
+    (moves) => {
+        withSelectionCanvas((canvas, player, unit, _hints, { camera, targets }) => {
+            // WebGLRenderer sets this when it activates reversed depth on the camera.
+            Object.assign(camera, { _reversedDepth: true })
+            camera.updateProjectionMatrix()
+            const secondUnit = new HumanActor(unit.game, player)
+            const secondTarget = new Mesh(new BoxGeometry())
+            secondTarget.position.set((4 * 10 * Math.tan(Math.PI / 6)) / centerY, 0, -10)
+            secondTarget.userData.actor = secondUnit
+            targets.push(secondTarget)
+
+            pointer(canvas, 'pointerdown', centerX - 8, centerY - 8)
+            if (moves) {
+                pointer(document, 'pointermove', centerX - 2, centerY - 2)
+                expect(document.querySelector('.selectBox')).toHaveProperty(
+                    'style.width',
+                    '6px',
+                )
+            }
+            pointer(document, 'pointerup', centerX + 8, centerY + 8)
+
+            expect(player.selectedActors).toEqual([unit, secondUnit])
+            expect(camera.reversedDepth).toBe(true)
+        })
+    },
+)
 
 test.each([
     [WoodCampActor, 'Assign as Woodcutter'],

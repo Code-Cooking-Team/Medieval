@@ -46,7 +46,12 @@ export class SkyRenderer {
             void main() {
                 vec4 view = inverse(projectionMatrix) * vec4(position.xy, 0.0, 1.0);
                 viewRay = transpose(mat3(viewMatrix)) * view.xyz;
-                gl_Position = vec4(position.xy, 1.0, 1.0);
+                // Place the sky on the far plane so it only fills uncovered pixels.
+                #ifdef USE_REVERSED_DEPTH_BUFFER
+                    gl_Position = vec4(position.xy, 0.0, 1.0);
+                #else
+                    gl_Position = vec4(position.xy, 1.0, 1.0);
+                #endif
             }
         `,
         fragmentShader: `

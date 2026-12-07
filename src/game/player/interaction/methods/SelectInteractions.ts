@@ -11,7 +11,7 @@ import { Player } from '+game/player/types'
 import { type Renderer } from '+game/Renderer'
 
 import { first, uniq, xor } from 'lodash'
-import { Scene, Vector2 } from 'three'
+import { PerspectiveCamera, Scene, Vector2 } from 'three'
 import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
 
 import { RaycastFinder } from './lib/RaycastFinder'
@@ -23,6 +23,7 @@ const DRAG_THRESHOLD_PX = 5
 export class SelectInteractions {
     private finder: RaycastFinder
     private selectionBox: SelectionBox
+    private selectionCamera = new PerspectiveCamera()
     private selectionTargets = new Scene()
     private selectionDiv: SelectionDiv
     private el: HTMLCanvasElement
@@ -37,10 +38,7 @@ export class SelectInteractions {
         this.el = this.renderer.webGLRenderer.domElement
         this.selectionDiv = new SelectionDiv(renderer.webGLRenderer)
         this.finder = new RaycastFinder(game, renderer)
-        this.selectionBox = new SelectionBox(
-            this.renderer.rtsCamera.camera,
-            this.selectionTargets,
-        )
+        this.selectionBox = new SelectionBox(this.selectionCamera, this.selectionTargets)
     }
 
     public enable() {
@@ -327,6 +325,8 @@ export class SelectInteractions {
 
     private boxSelect(add = false) {
         const currentSelected = this.player.selectedActors
+        // SelectionBox unprojects its corners using conventional WebGL depth.
+        this.selectionCamera.copy(this.renderer.rtsCamera.camera, false)
         const targets = this.renderer.getInteractionObjectList()
         targets.forEach((target) => target.updateWorldMatrix(true, false))
         // Borrow the proxies without reparenting them out of the live scene.

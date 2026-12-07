@@ -40,11 +40,27 @@ const SHOWCASE_BOKEH_APERTURE = 0.0025
 const SHOWCASE_BOKEH_MAX_BLUR = 0.012
 const AUTOFOCUS_INTERVAL = 0.125
 
+function fixPackedDepthBackground(material: { fragmentShader: string }) {
+    // Both passes clear packed depth to white, which represents near in reversed depth.
+    material.fragmentShader = material.fragmentShader
+        .replace('unpackRGBAToDepth(', 'unpackSceneDepth(')
+        .replace(
+            '#include <packing>',
+            `#include <packing>
+            float unpackSceneDepth(vec4 packedDepth) {
+                #ifdef USE_REVERSED_DEPTH_BUFFER
+                    if (all(equal(packedDepth, vec4(1.0)))) return 0.0;
+                #endif
+                return unpackRGBAToDepth(packedDepth);
+            }`,
+        )
+}
+
 export class Renderer {
     public webGLRenderer = new WebGLRenderer({
         antialias: true,
         powerPreference: 'high-performance',
-        // logarithmicDepthBuffer: true, // TODO needed? (-20 fps)
+        reversedDepthBuffer: true,
     })
 
     private composer = new EffectComposer(this.webGLRenderer)
@@ -288,6 +304,7 @@ export class Renderer {
                 this.scene,
                 camera,
             )
+            fixPackedDepthBackground(this.outlinePass.prepareMaskMaterial)
 
             this.outlinePass.edgeStrength = outlineParams.edgeStrength
             this.outlinePass.edgeGlow = outlineParams.edgeGlow
@@ -323,6 +340,7 @@ export class Renderer {
                     ? SHOWCASE_BOKEH_MAX_BLUR
                     : config.postProcessing.bokehMaxBlur,
             })
+            fixPackedDepthBackground(this.bokehPass.materialBokeh)
             if (this.showcase) {
                 const material = this.bokehPass.materialBokeh
                 material.fragmentShader = material.fragmentShader.replace(
