@@ -1,4 +1,5 @@
 import { type Diagonals } from '+game/renderer/lib/DiagonalsPlaneGeometry'
+import { localStorageKey } from '+helpers/storage'
 
 import { createConfig } from './lib/createConfig'
 import { booleanCheckbox, colorInput, select } from './lib/definitions'
@@ -36,6 +37,7 @@ export const { config, resetConfig, saveConfig } = createConfig({
         dayAndNightMode: true,
         shadowType: select('single', ['off', 'single', 'csm', 'tile']),
         shadowResolution: select('1024', ['512', '1024', '1280', '2048', '4096']),
+        sunShadowUpdate: select('smooth', ['smooth', 'crossfade', 'step-1s', 'step-4s']),
         occlusionDither: true,
         treeWaving: true,
         light: true,
@@ -56,7 +58,7 @@ export const { config, resetConfig, saveConfig } = createConfig({
         outlineEdgeThickness: 0.2,
         outlinePulsePeriod: 0,
 
-        FXAAEnabled: true,
+        antiAliasing: select('traa', ['off', 'fxaa', 'traa']),
         bokehEnable: true,
         bokehAutofocus: booleanCheckbox(true),
         bokehAperture: 0.0005,
@@ -129,3 +131,13 @@ export const { config, resetConfig, saveConfig } = createConfig({
 
 // Existing settings can still contain the previous default.
 if (config.camera.minHeight === 2) config.camera.minHeight = CLOSE_CAMERA_HEIGHT
+
+const postProcessing = config.postProcessing
+if ('FXAAEnabled' in postProcessing) {
+    const savedMode = localStorageKey<{ postProcessing?: { antiAliasing?: string } }>(
+        'config',
+    ).get()?.postProcessing?.antiAliasing
+    if (savedMode === undefined && postProcessing.FXAAEnabled === false)
+        postProcessing.antiAliasing = 'off'
+    delete postProcessing.FXAAEnabled
+}

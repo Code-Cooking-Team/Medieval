@@ -4,16 +4,19 @@ import { type Object3D, type PerspectiveCamera, type Scene } from 'three'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
 import { outline } from 'three/addons/tsl/display/OutlineNode.js'
+import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import {
     color,
     float,
     Fn,
     mix,
+    mrt,
     pass,
     perspectiveDepthToViewZ,
     reference,
     renderOutput,
     rtt,
+    output as sceneOutput,
     screenSize,
     smoothstep,
     uniform,
@@ -21,10 +24,11 @@ import {
     vec2,
     vec3,
     vec4,
+    velocity,
 } from 'three/tsl'
 import {
     type Node,
-    PostProcessing,
+    RenderPipeline,
     type TextureNode,
     type WebGPURenderer,
 } from 'three/webgpu'
@@ -38,7 +42,7 @@ const SILHOUETTE_RADIUS = 0.2
 const SILHOUETTE_TAPS = 8
 
 export class GamePostProcessing {
-    private readonly pipeline: PostProcessing
+    private readonly pipeline: RenderPipeline
     private readonly effects: Node[] = []
     private readonly outline?: ReturnType<typeof outline>
     private readonly pulse = uniform(1)
@@ -46,6 +50,8 @@ export class GamePostProcessing {
     private readonly aperture = uniform(0)
     private readonly maxBlur = uniform(0)
     public readonly depthOfFieldEnabled: boolean
+    public readonly antiAliasing = config.postProcessing.antiAliasing
+    public readonly enabled = config.postProcessing.postprocessingEnabled
 
     constructor(
         renderer: WebGPURenderer,
@@ -54,13 +60,34 @@ export class GamePostProcessing {
         showcase: boolean,
     ) {
         const settings = config.postProcessing
-        const scenePass = pass(scene, camera)
+        const antiAliasing = this.enabled ? this.antiAliasing : undefined
+        // TRAA copies scene depth to history, which requires a single-sampled
+        // scene pass. PassNode supplies the reversed-depth attachment.
+        const scenePass = pass(
+            scene,
+            camera,
+            antiAliasing === 'traa' || antiAliasing === 'off' ? { samples: 0 } : {},
+        )
+        if (antiAliasing === 'traa')
+            scenePass.setMRT(mrt({ output: sceneOutput, velocity }))
         const sceneColor = scenePass.getTextureNode()
         this.effects.push(scenePass)
         let output: Node<'vec4'> = sceneColor
         this.depthOfFieldEnabled = showcase || settings.bokehEnable
 
-        if (settings.postprocessingEnabled && settings.outlineEnabled) {
+        // Keep outlines, bloom and depth of field outside the temporal history.
+        if (antiAliasing === 'traa') {
+            const temporal = traa(
+                sceneColor,
+                scenePass.getTextureNode('depth'),
+                scenePass.getTextureNode('velocity'),
+                camera,
+            )
+            this.effects.push(temporal)
+            output = temporal
+        }
+
+        if (this.enabled && settings.outlineEnabled) {
             this.outline = outline(scene, camera, {
                 edgeThickness: uniform(Math.max(settings.outlineEdgeThickness, 0.01)),
                 edgeGlow: uniform(settings.outlineEdgeGlow),
@@ -73,7 +100,7 @@ export class GamePostProcessing {
             output = output.add(vec4(color(0x5eff64).mul(edge), 0))
         }
 
-        if (settings.postprocessingEnabled && settings.bloomEnabled) {
+        if (this.enabled && settings.bloomEnabled) {
             const glow = bloom(
                 output,
                 settings.bloomStrength,
@@ -95,7 +122,7 @@ export class GamePostProcessing {
             )
         }
 
-        const useFXAA = settings.postprocessingEnabled && settings.FXAAEnabled
+        const useFXAA = antiAliasing === 'fxaa'
         if (useFXAA) {
             // FXAA samples the tone-mapped sRGB image.
             const input = rtt(renderOutput(output))
@@ -104,7 +131,7 @@ export class GamePostProcessing {
             output = antialias as unknown as Node<'vec4'>
         }
 
-        this.pipeline = new PostProcessing(renderer, output)
+        this.pipeline = new RenderPipeline(renderer, output)
         this.pipeline.outputColorTransform = !useFXAA
     }
 

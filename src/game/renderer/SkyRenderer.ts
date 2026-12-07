@@ -59,7 +59,8 @@ export class SkyRenderer {
         this.material.vertexNode = Fn(({ renderer }) =>
             vec4(positionGeometry.xy, renderer.reversedDepthBuffer ? 0 : 1, 1),
         )()
-        this.material.fragmentNode = this.skyColor()
+        // Keep NodeMaterial's fragment setup so the sky writes every scene MRT attachment.
+        this.material.colorNode = this.skyColor()
         this.mesh.frustumCulled = false
         // Fill only pixels left by opaque geometry, before transparent water.
         this.mesh.renderOrder = Infinity

@@ -126,14 +126,7 @@ export class Renderer {
         this.environment.initShadows(maxShadowTextureSize)
 
         this.showcase = showcase
-        if (showcase || config.postProcessing.postprocessingEnabled) {
-            this.postProcessing = new GamePostProcessing(
-                this.gpu,
-                this.scene,
-                this.rtsCamera.camera,
-                showcase,
-            )
-        }
+        this.updatePostProcessing()
 
         this.loadRenderers()
         this.rtsCamera.init(showcase ? this.game.world : undefined)
@@ -166,6 +159,29 @@ export class Renderer {
         console.log('Active drawcalls:', info.render.drawCalls)
         console.log('Textures in Memory', info.memory.textures)
         console.log('Geometries in Memory', info.memory.geometries)
+    }
+
+    private updatePostProcessing() {
+        const { postprocessingEnabled, antiAliasing } = config.postProcessing
+        const needsPipeline = this.showcase || postprocessingEnabled
+        const current = this.postProcessing
+        if (
+            needsPipeline === Boolean(current) &&
+            (!current ||
+                (current.enabled === postprocessingEnabled &&
+                    current.antiAliasing === antiAliasing))
+        )
+            return
+
+        current?.destroy()
+        this.postProcessing = needsPipeline
+            ? new GamePostProcessing(
+                  this.gpu,
+                  this.scene,
+                  this.rtsCamera.camera,
+                  this.showcase,
+              )
+            : undefined
     }
 
     private portrait?: { view: SelectionPortraitRenderer; actor: Actor }
@@ -398,10 +414,11 @@ export class Renderer {
                 source,
                 this.gpu,
                 this.scene,
-                this.environment.sun,
+                this.environment.portraitSun,
                 this.environment.ambient,
             )
         }
+        this.updatePostProcessing()
         if (!this.postProcessing) {
             this.gpu.render(this.scene, this.rtsCamera.camera)
             return

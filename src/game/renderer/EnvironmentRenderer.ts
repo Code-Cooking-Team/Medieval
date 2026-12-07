@@ -1,5 +1,6 @@
 import { config } from '+config'
 import { type Game } from '+game/Game'
+import { type ClockInfo } from '+game/types'
 
 import {
     AmbientLight,
@@ -8,6 +9,7 @@ import {
     type DirectionalLightShadow,
     EquirectangularReflectionMapping,
     Fog,
+    MathUtils,
     Object3D,
     type PerspectiveCamera,
     Plane,
@@ -37,12 +39,21 @@ const MAX_CASCADE_RESOLUTION = 2048
 const SHADOW_MAX_FAR = 20
 const SHADOW_LIGHT_MARGIN = 8
 const SHADOW_LIGHT_DISTANCE = 50
-const SUN_SHADOW_ANGLE_STEP_MINUTES = 2
+const DAY_MINUTES = 24 * 60
+const CROSSFADE_STEP_MINUTES = 2
 const NIGHT_ENVIRONMENT_INTENSITY = 0.12
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
 const VIEW_CENTER = new Vector2()
 
 type ShadowMode = 'off' | 'single' | 'csm' | 'tile'
+
+function sunAngle(minutes: number) {
+    return (minutes / DAY_MINUTES - 0.5) * 2 * Math.PI
+}
+
+function setSunOffset(offset: Vector3, angle: number) {
+    return offset.set(Math.sin(angle), Math.cos(angle), -Math.cos(angle))
+}
 
 function createBorderFadeShadowFilter(tilesPerAxis: number) {
     // At runtime r187's PCFShadowFilter takes the filter input object; @types/three lags behind.
@@ -84,7 +95,10 @@ function createBorderFadeShadowFilter(tilesPerAxis: number) {
 
 export class EnvironmentRenderer extends BasicRenderer {
     // Three.js used to multiply these light intensities by PI.
-    public sun = new DirectionalLight(0xfff2c7, 3.2 * Math.PI)
+    private sun = new DirectionalLight(0xfff2c7, 3.2 * Math.PI)
+    private crossfadeSun?: DirectionalLight
+    // The portrait keeps full sunlight as the two scene lights trade intensity.
+    private readonly unblendedSun = new DirectionalLight()
     private readonly sky = new SkyRenderer()
     public readonly skyColors = {
         zenith: this.sky.zenith,
@@ -95,6 +109,7 @@ export class EnvironmentRenderer extends BasicRenderer {
     private readonly sunOffset = new Vector3()
     private readonly skySunOffset = new Vector3()
     private readonly skySunPosition = new Vector3()
+    private readonly sunFocus = new Vector3()
     private readonly shadowRight = new Vector3()
     private readonly shadowUp = new Vector3()
     private readonly focusRay = new Raycaster()
@@ -104,6 +119,7 @@ export class EnvironmentRenderer extends BasicRenderer {
     private csm?: CSMShadowNode
     private tileShadow?: TileShadowNode
     private lastAspect = 0
+    private smoothTimeOfDay: number
     private environmentMap?: Texture
     public readonly ambient = new AmbientLight(0xdae6e8, 0.1 * Math.PI)
 
@@ -114,6 +130,7 @@ export class EnvironmentRenderer extends BasicRenderer {
         private ground: GroundRenderer,
     ) {
         super()
+        this.smoothTimeOfDay = game.timeOfDay
 
         this.sun.position.set(4, 10, 1)
         this.sun.target = this.sunTarget
@@ -133,6 +150,10 @@ export class EnvironmentRenderer extends BasicRenderer {
         this.applyShadowConfig(false)
     }
 
+    public get portraitSun() {
+        return this.crossfadeSun ? this.unblendedSun : this.sun
+    }
+
     private getShadowConfigKey() {
         return `${config.renderer.shadowType}:${config.renderer.shadowResolution}`
     }
@@ -141,6 +162,7 @@ export class EnvironmentRenderer extends BasicRenderer {
         const key = this.getShadowConfigKey()
         if (key === this.activeShadowKey) return
         this.activeShadowKey = key
+        this.removeCrossfadeSun()
 
         this.csm?.dispose()
         this.csm = undefined
@@ -152,7 +174,6 @@ export class EnvironmentRenderer extends BasicRenderer {
             // AnalyticLightNode caches its shadowColorNode per light instance,
             // so swapping shadow modes live requires a fresh DirectionalLight.
             const prev = this.sun
-            prev.shadow.dispose()
             prev.dispose()
             this.scene.remove(prev)
 
@@ -173,11 +194,14 @@ export class EnvironmentRenderer extends BasicRenderer {
         const configured = Number(config.renderer.shadowResolution)
         this.shadowMode = mode
 
+        // Scale bias up at lower shadow resolutions (e.g. 512) so larger texels
+        // don't cause self-shadowing lines along terrain triangle edges.
+        const lowResScale = Math.max(1, 1024 / configured)
         // ShadowNode subtracts bias under reversed depth, so a negative value
         // moves the comparison toward the sun.
-        shadow.bias = -0.0001
-        shadow.normalBias = 0.2 * config.renderer.tileSize
-        shadow.radius = 2
+        shadow.bias = -0.0001 * lowResScale
+        shadow.normalBias = 0.24 * config.renderer.tileSize * lowResScale
+        shadow.radius = 2.5
 
         if (mode === 'csm') {
             const cascadeResolution = Math.min(
@@ -216,20 +240,45 @@ export class EnvironmentRenderer extends BasicRenderer {
             })
             Object.assign(shadow, { shadowNode: this.tileShadow })
         } else {
-            const singleResolution = Math.min(configured, this.maxTextureSize)
-            shadow.mapSize.setScalar(singleResolution)
-            shadow.camera.near = 0.5
-            shadow.camera.far = 2 * SHADOW_LIGHT_DISTANCE
-            shadow.camera.updateProjectionMatrix()
-            Object.assign(shadow, {
-                filterNode: createBorderFadeShadowFilter(1),
-            })
+            this.configureSingleShadow(shadow, Math.min(configured, this.maxTextureSize))
         }
 
         this.sun.castShadow = true
     }
 
-    public render() {
+    private configureSingleShadow(shadow: DirectionalLightShadow, resolution: number) {
+        shadow.mapSize.setScalar(resolution)
+        shadow.camera.near = 0.5
+        shadow.camera.far = 2 * SHADOW_LIGHT_DISTANCE
+        shadow.camera.updateProjectionMatrix()
+        Object.assign(shadow, { filterNode: createBorderFadeShadowFilter(1) })
+    }
+
+    private updateCrossfadeSun(enabled: boolean) {
+        if (!enabled) {
+            this.removeCrossfadeSun()
+        } else if (!this.crossfadeSun) {
+            const light = new DirectionalLight()
+            const { bias, radius, mapSize } = this.sun.shadow
+            light.shadow.bias = bias
+            light.shadow.radius = radius
+            this.configureSingleShadow(light.shadow, mapSize.x)
+            light.castShadow = true
+            this.crossfadeSun = light
+            this.scene.add(light, light.target)
+        }
+    }
+
+    private removeCrossfadeSun() {
+        const light = this.crossfadeSun
+        if (!light) return
+        this.scene.remove(light, light.target)
+        light.dispose()
+        this.crossfadeSun = undefined
+        this.sun.shadow.autoUpdate = true
+    }
+
+    public render(clockInfo?: ClockInfo) {
         if (
             this.maxTextureSize > 0 &&
             this.getShadowConfigKey() !== this.activeShadowKey
@@ -242,11 +291,24 @@ export class EnvironmentRenderer extends BasicRenderer {
             if (this.csm.camera) this.csm.updateFrustums()
         }
 
-        if (!config.renderer.dayAndNightMode) {
+        const { dayAndNightMode, sunShadowUpdate } = config.renderer
+        this.updateCrossfadeSun(
+            dayAndNightMode &&
+                this.shadowMode === 'single' &&
+                sunShadowUpdate === 'crossfade',
+        )
+        const halfSize =
+            this.shadowMode === 'single' || this.shadowMode === 'tile'
+                ? this.updateShadowFocus()
+                : undefined
+        if (halfSize === undefined)
+            this.sunFocus.set(this.camera.position.x, 0, this.camera.position.z)
+
+        if (!dayAndNightMode) {
             this.sun.intensity = 3.2 * Math.PI
             this.sunOffset.set(4, 10, 1)
             this.skySunOffset.set(4, 10, 1)
-            this.updateSunPosition()
+            this.updateSunPosition(this.sun, halfSize)
             this.sun.color.setHex(0xfff2c7)
             this.ambient.color.setHex(0xdae6e8)
             this.scene.environmentIntensity = 1
@@ -254,31 +316,37 @@ export class EnvironmentRenderer extends BasicRenderer {
             return
         }
 
-        const time = ((this.game.timeOfDay / 60 - 12) / 24) * 2 * Math.PI
+        const displayMinutes = this.updateSmoothTimeOfDay(clockInfo?.deltaTime ?? 0)
+        const time = sunAngle(displayMinutes)
         const daylight = Math.max(0, Math.cos(time))
         this.sun.intensity = 3.2 * Math.PI * daylight
         this.scene.environmentIntensity =
             NIGHT_ENVIRONMENT_INTENSITY + (1 - NIGHT_ENVIRONMENT_INTENSITY) * daylight
 
-        // Keep the visible sun disc smooth while quantizing the shadow-casting light
-        // angle to discrete game-minute steps so shadows stay rock-solid between steps.
-        this.skySunOffset.set(Math.sin(time), Math.cos(time), -Math.cos(time))
-        const quantizedMinutes =
-            Math.floor(this.game.timeOfDay / SUN_SHADOW_ANGLE_STEP_MINUTES) *
-            SUN_SHADOW_ANGLE_STEP_MINUTES
-        const shadowTime = ((quantizedMinutes / 60 - 12) / 24) * 2 * Math.PI
-        this.sunOffset.set(
-            Math.sin(shadowTime),
-            Math.cos(shadowTime),
-            -Math.cos(shadowTime),
-        )
-        this.updateSunPosition()
+        // Keep the visible sun disc smooth at 60+ FPS; shadow angle follows the selected update mode.
+        setSunOffset(this.skySunOffset, time)
 
         this.sun.color.setHSL(
             10 + Math.sin(time * 1) * 0.1,
             Math.sin(time * 1),
             0.45 + daylight * 0.4,
         )
+
+        if (this.crossfadeSun) {
+            this.updateCrossfade(displayMinutes, halfSize, this.crossfadeSun)
+        } else {
+            const stepMinutes =
+                sunShadowUpdate === 'step-4s'
+                    ? 2
+                    : sunShadowUpdate === 'step-1s'
+                      ? 0.5
+                      : 0
+            const shadowMinutes = stepMinutes
+                ? Math.floor(this.game.timeOfDay / stepMinutes) * stepMinutes
+                : displayMinutes
+            setSunOffset(this.sunOffset, sunAngle(shadowMinutes))
+            this.updateSunPosition(this.sun, halfSize)
+        }
 
         this.ambient.color.setHSL(
             10 + Math.sin(time * 1) * 0.1,
@@ -289,18 +357,68 @@ export class EnvironmentRenderer extends BasicRenderer {
         this.updateSky(time)
     }
 
-    private updateSunPosition() {
-        if (this.shadowMode === 'tile' || this.shadowMode === 'single') {
-            const tilesPerAxis = this.shadowMode === 'tile' ? SHADOW_TILES_PER_AXIS : 1
-            this.updateManualShadowFrustum(tilesPerAxis)
-        } else {
-            this.sunTarget.position.set(this.camera.position.x, 0, this.camera.position.z)
-        }
-        this.sunOffset.setLength(SHADOW_LIGHT_DISTANCE)
-        this.sun.position.copy(this.sunTarget.position).add(this.sunOffset)
+    private updateCrossfade(
+        minutes: number,
+        halfSize: number | undefined,
+        second: DirectionalLight,
+    ) {
+        const step = Math.floor(minutes / CROSSFADE_STEP_MINUTES)
+        const t = minutes / CROSSFADE_STEP_MINUTES - step
+        const angleA = sunAngle(step * CROSSFADE_STEP_MINUTES)
+        const angleB = sunAngle((step + 1) * CROSSFADE_STEP_MINUTES)
+        // Keep the shared angle on the same light when advancing into the next interval.
+        const [current, next] = step % 2 === 0 ? [this.sun, second] : [second, this.sun]
+        const intensity = this.sun.intensity
+        second.color.copy(this.sun.color)
+        this.unblendedSun.color.copy(this.sun.color)
+        this.unblendedSun.intensity = intensity
+        this.unblendedSun.position.copy(this.skySunOffset)
+
+        setSunOffset(this.sunOffset, angleA)
+        this.updateSunPosition(current, halfSize)
+        current.intensity = intensity * (1 - t)
+        setSunOffset(this.sunOffset, angleB)
+        this.updateSunPosition(next, halfSize)
+        next.intensity = intensity * t
+
+        // Active maps still track animated casters and the camera-following frustum.
+        current.shadow.autoUpdate = current.intensity > 0
+        next.shadow.autoUpdate = next.intensity > 0
     }
 
-    private updateManualShadowFrustum(tilesPerAxis: number) {
+    private updateSmoothTimeOfDay(deltaTime: number) {
+        const target = this.game.timeOfDay
+        let diff = target - this.smoothTimeOfDay
+        if (diff > DAY_MINUTES / 2) diff -= DAY_MINUTES
+        else if (diff < -DAY_MINUTES / 2) diff += DAY_MINUTES
+
+        // Snap immediately on manual clock scrubbing or save/load jumps.
+        if (Math.abs(diff) > 2 || deltaTime <= 0) {
+            this.smoothTimeOfDay = target
+            return this.smoothTimeOfDay
+        }
+
+        const next = MathUtils.damp(
+            this.smoothTimeOfDay,
+            this.smoothTimeOfDay + diff,
+            5,
+            deltaTime,
+        )
+        this.smoothTimeOfDay = ((next % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES
+        return this.smoothTimeOfDay
+    }
+
+    private updateSunPosition(light: DirectionalLight, halfSize?: number) {
+        light.target.position.copy(this.sunFocus)
+        if (halfSize !== undefined) {
+            const tilesPerAxis = this.shadowMode === 'tile' ? SHADOW_TILES_PER_AXIS : 1
+            this.updateManualShadowFrustum(light, halfSize, tilesPerAxis)
+        }
+        this.sunOffset.setLength(SHADOW_LIGHT_DISTANCE)
+        light.position.copy(light.target.position).add(this.sunOffset)
+    }
+
+    private updateShadowFocus() {
         const { camera, focusRay } = this
         const { tileSize } = config.renderer
         camera.updateMatrixWorld()
@@ -320,8 +438,17 @@ export class EnvironmentRenderer extends BasicRenderer {
             halfSize * 0.75,
         )
 
-        const target = focusRay.ray.at(distance, this.sunTarget.position)
-        const { camera: shadowCamera, mapSize } = this.sun.shadow
+        focusRay.ray.at(distance, this.sunFocus)
+        return halfSize
+    }
+
+    private updateManualShadowFrustum(
+        light: DirectionalLight,
+        halfSize: number,
+        tilesPerAxis: number,
+    ) {
+        const target = light.target.position
+        const { camera: shadowCamera, mapSize } = light.shadow
         if (shadowCamera.right !== halfSize) {
             shadowCamera.left = shadowCamera.bottom = -halfSize
             shadowCamera.right = shadowCamera.top = halfSize
@@ -333,6 +460,10 @@ export class EnvironmentRenderer extends BasicRenderer {
             .normalize()
         const up = this.shadowUp.crossVectors(this.sunOffset, right).normalize()
         const texelSize = (2 * halfSize) / (tilesPerAxis * mapSize.x)
+        light.shadow.normalBias = Math.max(
+            0.24 * config.renderer.tileSize,
+            texelSize * 1.35,
+        )
         const x = target.dot(right)
         const y = target.dot(up)
         target.addScaledVector(right, Math.round(x / texelSize) * texelSize - x)
@@ -340,8 +471,8 @@ export class EnvironmentRenderer extends BasicRenderer {
     }
 
     private updateSky(phase?: number) {
-        this.skySunPosition.copy(this.sunTarget.position).add(this.skySunOffset)
-        this.sky.update(this.skySunPosition, this.sunTarget.position, phase)
+        this.skySunPosition.copy(this.sunFocus).add(this.skySunOffset)
+        this.sky.update(this.skySunPosition, this.sunFocus, phase)
         const { fog, fogTransparency, tileSize } = config.renderer
         this.scene.fog = fog ? this.fog : null
         if (fog) {
@@ -364,7 +495,8 @@ export class EnvironmentRenderer extends BasicRenderer {
         this.csm = undefined
         this.tileShadow?.dispose()
         this.tileShadow = undefined
-        this.sun.shadow.dispose()
+        this.removeCrossfadeSun()
+        this.unblendedSun.dispose()
         this.sun.dispose()
         this.scene.remove(this.sun, this.sunTarget, this.ambient)
     }
