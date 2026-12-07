@@ -1,10 +1,10 @@
-import { expect, test } from 'bun:test'
 import { config } from '+config'
 import { MeadowTile } from '+game/world/Tile'
 import type { RiverSample, RiverSection, WaterRegion } from '+game/world/water'
 import { World } from '+game/world/World'
 
-import { type Mesh, Raycaster, Vector3 } from 'three'
+import { expect, test } from 'bun:test'
+import { Float32BufferAttribute, type Mesh, Raycaster, Vector3 } from 'three'
 
 import { WaterRenderer } from './WaterRenderer'
 
@@ -106,17 +106,22 @@ test.each(['x', 'y'] as const)(
                 )
             }
         }
-        const base = position.getY(0)
+        const falling = geometry.getAttribute('falling')
+        expect(falling).toBeInstanceOf(Float32BufferAttribute)
+        expect(falling.itemSize).toBe(1)
+        expect(falling.count).toBe(position.count)
+        for (let i = 0; i < falling.count; i++) {
+            expect(falling.getX(i)).toBe(i >= stride && i < 3 * stride ? 1 : 0)
+        }
+
+        const base = position.array.slice()
         renderer.render({ elapsedTime: 1, deltaTime: 0.016 })
-        expect(Math.abs(position.getY(0) - base)).toBeLessThanOrEqual(
-            0.22 * config.renderer.tileSize,
-        )
-        expect(position.getY(0)).not.toBe(base)
+        expect(position.array).toEqual(base)
         renderer.destroy()
     },
 )
 
-test('trims a tributary to the animated edge of the main channel', () => {
+test('trims a tributary to the edge of the main channel', () => {
     const sections: RiverSection[] = [0, 1, 2, 3].map((row) => ({
         center: [7, row + 3],
         halfWidth: 1,
@@ -138,7 +143,6 @@ test('trims a tributary to the animated edge of the main channel', () => {
     const firstBranchVertex = (sections.length + 1) * stride
     const mainEdge = 2 * stride - 1
 
-    renderer.render({ elapsedTime: 1, deltaTime: 0.016 })
     expect(position.getX(firstBranchVertex)).toBe(position.getX(mainEdge))
     expect(position.getY(firstBranchVertex)).toBe(position.getY(mainEdge))
     expect(position.getZ(firstBranchVertex)).toBe(position.getZ(mainEdge))

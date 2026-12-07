@@ -4,26 +4,21 @@ import { expandWaterFootprint, isWaterfall, SHORE_OVERLAP } from '+game/world/wa
 import type { RiverSection, WaterRegion } from '+game/world/water'
 import type { World } from '+game/world/World'
 
-import {
-    BufferGeometry,
-    DoubleSide,
-    Float32BufferAttribute,
-    Mesh,
-    MeshStandardMaterial,
-} from 'three'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh } from 'three'
+import { attribute, Fn, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { BasicRenderer } from './lib/BasicRenderer'
 
 const RIVER_VERTEX_SPACING = 0.8
 const MAX_WAVE_HEIGHT = 0.22
+const MAX_FALL_WARP = 0.16
+const FALL_VERTICAL_FACTOR = 0.65
 
 export class WaterRenderer extends BasicRenderer {
-    private readonly surfaces: {
-        geometry: BufferGeometry
-        base: Float32Array
-        falling: Uint8Array
-    }[] = []
-    private readonly material = new MeshStandardMaterial({
+    private readonly geometries: BufferGeometry[] = []
+    private readonly elapsedTime = uniform(0)
+    private readonly material = new MeshStandardNodeMaterial({
         color: 0xa2d3e8,
         side: DoubleSide,
         roughness: 0.24,
@@ -37,64 +32,66 @@ export class WaterRenderer extends BasicRenderer {
 
     constructor(world: World) {
         super()
+        const scale = config.renderer.tileSize
+        const time = this.elapsedTime
+        const falling = attribute('falling', 'float')
+        this.material.positionNode = Fn(() => {
+            const { x, y, z } = positionGeometry.div(scale).toVar()
+            // Crossing ripples use map coordinates, including across ribbon joins.
+            const rippleX = sin(
+                x
+                    .mul(1.8)
+                    .add(z.mul(0.6))
+                    .add(sin(z.mul(1.1)).mul(0.7))
+                    .sub(time.mul(2.1)),
+            ).mul(0.075)
+            const rippleZ = sin(
+                z
+                    .mul(1.75)
+                    .sub(x.mul(0.52))
+                    .add(sin(x.mul(1.2)).mul(0.65))
+                    .sub(time.mul(1.65)),
+            ).mul(0.062)
+            const rippleDiagonal = sin(
+                x.mul(1.55).sub(z.mul(1.7)).add(time.mul(1.4)),
+            ).mul(0.031)
+            const wave = rippleX.add(rippleZ).add(rippleDiagonal)
+            const fallWarp = sin(y.mul(1.45).add(time.mul(4.2)).add(x.mul(0.8)))
+                .mul(sin(y.mul(0.72).add(time.mul(2.7)).add(z.mul(1.1))))
+                .mul(MAX_FALL_WARP)
+                .mul(falling)
+                .toVar()
+            const offset = vec3(
+                fallWarp,
+                wave.add(fallWarp.mul(FALL_VERTICAL_FACTOR)),
+                fallWarp.negate(),
+            )
+            return positionGeometry.add(offset.mul(scale))
+        })()
+
         const size = world.getSize()
         for (const region of world.waterRegions) {
-            const { geometry, falling } = createSurface(region, size)
-            const base = geometry.getAttribute('position').array.slice() as Float32Array
-            this.surfaces.push({ geometry, base, falling })
+            const geometry = createSurface(region, size, scale)
+            this.geometries.push(geometry)
             this.group.add(new Mesh(geometry, this.materials))
         }
     }
 
     public render({ elapsedTime }: ClockInfo) {
-        const scale = config.renderer.tileSize
-        for (const { geometry, base, falling } of this.surfaces) {
-            const position = geometry.getAttribute('position')
-            for (let vertex = 0; vertex < position.count; vertex++) {
-                const x = base[vertex * 3]! / scale
-                const z = base[vertex * 3 + 2]! / scale
-                // Crossing ripples use world coordinates, including across ribbon joins.
-                const wave =
-                    0.075 *
-                        Math.sin(
-                            1.8 * x +
-                                0.6 * z +
-                                0.7 * Math.sin(1.1 * z) -
-                                elapsedTime * 2.1,
-                        ) +
-                    0.062 *
-                        Math.sin(
-                            1.75 * z -
-                                0.52 * x +
-                                0.65 * Math.sin(1.2 * x) -
-                                elapsedTime * 1.65,
-                        ) +
-                    0.031 * Math.sin(1.55 * x - 1.7 * z + elapsedTime * 1.4)
-                const vertical = base[vertex * 3 + 1]! / scale
-                const fallWarp = falling[vertex]!
-                    ? 0.16 *
-                      Math.sin(vertical * 1.45 + elapsedTime * 4.2 + x * 0.8) *
-                      Math.sin(vertical * 0.72 + elapsedTime * 2.7 + z * 1.1)
-                    : 0
-                position.setX(vertex, base[vertex * 3]! + fallWarp * scale)
-                position.setY(
-                    vertex,
-                    base[vertex * 3 + 1]! + (wave + fallWarp * 0.65) * scale,
-                )
-                position.setZ(vertex, base[vertex * 3 + 2]! - fallWarp * scale)
-            }
-            position.needsUpdate = true
-            geometry.computeVertexNormals()
-        }
+        this.elapsedTime.value = elapsedTime
     }
 
     public destroy() {
-        for (const { geometry } of this.surfaces) geometry.dispose()
+        for (const geometry of this.geometries) geometry.dispose()
         this.material.dispose()
     }
 }
 
-function createSurface(region: WaterRegion, [width, height]: [number, number]) {
+function createSurface(
+    region: WaterRegion,
+    [width, height]: [number, number],
+    scale: number,
+) {
     const geometry = new BufferGeometry()
     const vertices: number[] = []
     const indices: number[] = []
@@ -260,7 +257,6 @@ function createSurface(region: WaterRegion, [width, height]: [number, number]) {
         geometry.addGroup(0, indices.length, 0)
     }
 
-    const scale = config.renderer.tileSize
     geometry.setAttribute(
         'position',
         new Float32BufferAttribute(
@@ -268,13 +264,16 @@ function createSurface(region: WaterRegion, [width, height]: [number, number]) {
             3,
         ),
     )
-    geometry.setIndex(indices)
-    geometry.computeVertexNormals()
-    geometry.computeBoundingSphere()
-    geometry.boundingSphere!.radius += MAX_WAVE_HEIGHT * scale
-    const vertexFalling = new Uint8Array(vertices.length / 3)
+    const vertexFalling = new Float32BufferAttribute(vertices.length / 3, 1)
     for (let vertex = 0; vertex < fallingVertices.length; vertex++) {
-        if (fallingVertices[vertex]) vertexFalling[vertex] = 1
+        if (fallingVertices[vertex]) vertexFalling.setX(vertex, 1)
     }
-    return { geometry, falling: vertexFalling }
+    geometry.setAttribute('falling', vertexFalling)
+    geometry.setIndex(indices)
+    geometry.computeBoundingSphere()
+    const fallDisplacement = fallingVertices.length
+        ? MAX_FALL_WARP * Math.hypot(1, FALL_VERTICAL_FACTOR, 1)
+        : 0
+    geometry.boundingSphere!.radius += (MAX_WAVE_HEIGHT + fallDisplacement) * scale
+    return geometry
 }
