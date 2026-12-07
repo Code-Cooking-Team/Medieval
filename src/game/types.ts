@@ -23,6 +23,7 @@ export enum ActorType {
     GalleryStairs = 'GalleryStairs',
     ConstructionSite = 'ConstructionSite',
 
+    Torch = 'Torch',
     Tree = 'Tree',
     Bush = 'Bush',
     SmallRock = 'SmallRock',
@@ -48,6 +49,7 @@ export const actorTypesByCategory = {
         ActorType.GalleryStairs,
     ],
     Other: [
+        ActorType.Torch,
         ActorType.Tree,
         ActorType.Bush,
         ActorType.SmallRock,

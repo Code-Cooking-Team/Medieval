@@ -303,10 +303,10 @@ export class BuildInteractions {
         }
 
         if (this.player.removingBuildings) {
-            const building = this.finder
+            const actor = this.finder
                 .findActorsByMouseEvent(event)
-                .find(isBuildingActor)
-            if (building) this.game.removeActor(building)
+                .find((actor) => isBuildingActor(actor) || actor.type === ActorType.Torch)
+            if (actor) this.game.removeActor(actor)
             return
         }
 

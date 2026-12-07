@@ -78,13 +78,17 @@ export const SpawnList = ({ game, humanPlayer }: SpawnListProps) => {
     return (
         <div className="flex flex-col gap-4 p-4">
             <Button
-                label={removingBuildings ? '✓ Remove buildings' : 'Remove buildings'}
+                label={
+                    removingBuildings
+                        ? '✓ Remove buildings or torches'
+                        : 'Remove buildings or torches'
+                }
                 onClick={() =>
                     humanPlayer.setBuildingRemoval(!humanPlayer.removingBuildings)
                 }
             />
             {removingBuildings && (
-                <div>Click a building to remove it. Press Esc to cancel.</div>
+                <div>Click a building or torch to remove it. Press Esc to cancel.</div>
             )}
             {categories.map(([category, actorTypes]) => (
                 <div key={category} className="flex flex-col gap-2">

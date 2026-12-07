@@ -31,6 +31,8 @@ import { BushRenderer } from './flora/bush/BushRenderer'
 import { TreeActor } from './flora/tree/TreeActor'
 import { TreeRenderer } from './flora/tree/TreeRenderer'
 import { LargeRockActor, MediumRockActor, SmallRockActor } from './RockActor'
+import { TorchActor } from './torch/TorchActor'
+import { TorchRenderer } from './torch/TorchRenderer'
 import { BoarActor } from './units/boars/BoarActor'
 import { BoarRenderer } from './units/boars/BoarRenderer'
 import { DeerActor } from './units/deer/DeerActor'
@@ -52,6 +54,7 @@ export const actorRenderers = [
     GalleryStairsRenderer,
     BoarRenderer,
     DeerRenderer,
+    TorchRenderer,
 ]
 
 export const basicRenderers = [TreeRenderer, BushRenderer]
@@ -105,6 +108,7 @@ export const actorByType: Record<
     [ActorType.Human]: {
         actorClass: HumanActor,
     },
+    [ActorType.Torch]: { actorClass: TorchActor },
     [ActorType.Tree]: {
         actorClass: TreeActor,
     },
