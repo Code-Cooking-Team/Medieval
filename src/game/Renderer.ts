@@ -10,16 +10,9 @@ import {
     Timer,
     Vector2,
     Vector3,
-    WebGLRenderer,
+    WebGPUCoordinateSystem,
 } from 'three'
-import { BokehPass } from 'three/addons/postprocessing/BokehPass.js'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
+import { WebGPURenderer } from 'three/webgpu'
 
 import { actorRenderers, basicRenderers } from './actors'
 import { type Actor } from './core/Actor'
@@ -27,6 +20,7 @@ import { RTSCamera } from './core/RTSCamera'
 import { type Game } from './Game'
 import { type HumanPlayer } from './player/HumanPlayer'
 import { EnvironmentRenderer } from './renderer/EnvironmentRenderer'
+import { GamePostProcessing } from './renderer/GamePostProcessing'
 import { GroundRenderer } from './renderer/GroundRenderer'
 import { type ActorRenderer } from './renderer/lib/ActorRenderer'
 import { type BasicRenderer } from './renderer/lib/BasicRenderer'
@@ -38,43 +32,34 @@ import { type ClockInfo } from './types'
 const stats = new Stats()
 const SHOWCASE_BOKEH_APERTURE = 0.0025
 const SHOWCASE_BOKEH_MAX_BLUR = 0.012
-const AUTOFOCUS_INTERVAL = 0.125
+const AUTOFOCUS_INTERVAL = 0.075
+const AUTOFOCUS_DAMPING = 24
 
-function fixPackedDepthBackground(material: { fragmentShader: string }) {
-    // Both passes clear packed depth to white, which represents near in reversed depth.
-    material.fragmentShader = material.fragmentShader
-        .replace('unpackRGBAToDepth(', 'unpackSceneDepth(')
-        .replace(
-            '#include <packing>',
-            `#include <packing>
-            float unpackSceneDepth(vec4 packedDepth) {
-                #ifdef USE_REVERSED_DEPTH_BUFFER
-                    if (all(equal(packedDepth, vec4(1.0)))) return 0.0;
-                #endif
-                return unpackRGBAToDepth(packedDepth);
-            }`,
-        )
-}
+type StatsWindow = Window & { logStats?: () => void }
 
 export class Renderer {
-    public webGLRenderer = new WebGLRenderer({
+    public readonly canvas = document.createElement('canvas')
+    private readonly gpu = new WebGPURenderer({
+        canvas: this.canvas,
+        alpha: false,
         antialias: true,
         powerPreference: 'high-performance',
         reversedDepthBuffer: true,
     })
 
-    private composer = new EffectComposer(this.webGLRenderer)
-    private outlinePass?: OutlinePass
-    private FXAAPass?: ShaderPass
-    private bokehPass?: BokehPass
+    private initialization?: Promise<void>
+    private gpuReady?: Promise<WebGPURenderer>
+    private destroyed = false
+    private postProcessing?: GamePostProcessing
     private showcase = false
     private focusRay = new Raycaster()
     private focusCenter = new Vector2()
     private nextFocusSample = 0
+    private sampledCameraHeight?: number
     private focusTarget?: number
     private focusDistance?: number
 
-    public rtsCamera = new RTSCamera(this.webGLRenderer.domElement)
+    public rtsCamera = new RTSCamera(this.canvas)
     public scene = new Scene()
 
     private clock = new Timer()
@@ -87,18 +72,20 @@ export class Renderer {
     private actorRendererList: ActorRenderer<Actor>[] = []
 
     private isWindowFocused = window.document.hasFocus()
+    private nextUnfocusedFrame = 0
 
     constructor(
         public game: Game,
         public player: HumanPlayer,
         public rootEl: HTMLElement,
     ) {
-        this.webGLRenderer.toneMapping = ReinhardToneMapping
-        this.webGLRenderer.toneMappingExposure = Math.pow(config.renderer.exposure, 4.0)
+        this.gpu.toneMapping = ReinhardToneMapping
+        this.gpu.toneMappingExposure = Math.pow(config.renderer.exposure, 4.0)
 
-        this.webGLRenderer.shadowMap.enabled = true
-        this.webGLRenderer.shadowMap.type = PCFShadowMap
-        this.webGLRenderer.xr.enabled = true
+        this.gpu.shadowMap.enabled = true
+        this.gpu.shadowMap.type = PCFShadowMap
+        this.gpu.xr.enabled = true
+        this.gpu.info.autoReset = false
 
         this.environment = new EnvironmentRenderer(
             this.game,
@@ -108,45 +95,66 @@ export class Renderer {
 
         this.ground = new GroundRenderer(this.game)
         this.water = new WaterRenderer(this.game.world)
+        this.basicRendererList.push(this.environment, this.water)
     }
 
     public init(showcase = false) {
+        if (this.destroyed) return Promise.resolve()
+        return (this.initialization ??= this.initialize(showcase))
+    }
+
+    private async initialize(showcase: boolean) {
+        this.gpuReady = this.gpu.init()
+        await this.gpuReady
+        if (this.destroyed) return
+
         this.showcase = showcase
         if (showcase || config.postProcessing.postprocessingEnabled) {
-            this.addComposerPasses()
+            this.postProcessing = new GamePostProcessing(
+                this.gpu,
+                this.scene,
+                this.rtsCamera.camera,
+                showcase,
+            )
         }
-
-        this.rootEl.append(this.webGLRenderer.domElement)
-
-        stats.showPanel(0) // 0: fps, 1: ms, 2: mb, 3+: custom
-        if (!showcase) this.rootEl.append(stats.dom)
 
         this.loadRenderers()
         this.rtsCamera.init(showcase ? this.game.world : undefined)
         this.ground.init()
         this.resize()
+        this.clock.reset()
+        this.isWindowFocused = document.hasFocus()
 
-        if (this.isWindowFocused) this.animate()
-        else this.throttledAnimate()
+        this.rootEl.append(this.canvas)
+        stats.showPanel(0)
+        if (!showcase) this.rootEl.append(stats.dom)
 
         window.addEventListener('resize', this.resize)
         window.addEventListener('focus', this.handleWindowFocus)
         window.addEventListener('blur', this.handleWindowBlur)
+        const statsWindow = window as StatsWindow
+        statsWindow.logStats = this.logStats
 
-        const anyWindow = window as any
+        await this.gpu.setAnimationLoop(this.animate)
+    }
 
-        anyWindow.logStats = () => {
-            console.log('Device pixel ratio', window.devicePixelRatio)
-            console.log('Scene polycount:', this.webGLRenderer.info.render.triangles)
-            console.log('Active drawcalls:', this.webGLRenderer.info.render.calls)
-            console.log('Textures in Memory', this.webGLRenderer.info.memory.textures)
-            console.log('Geometries in Memory', this.webGLRenderer.info.memory.geometries)
-        }
+    private logStats = () => {
+        const { info, coordinateSystem } = this.gpu
+        console.log(
+            'Renderer backend:',
+            coordinateSystem === WebGPUCoordinateSystem ? 'WebGPU' : 'WebGL2',
+        )
+        console.log('Device pixel ratio', window.devicePixelRatio)
+        console.log('Scene polycount:', info.render.triangles)
+        console.log('Active drawcalls:', info.render.drawCalls)
+        console.log('Textures in Memory', info.memory.textures)
+        console.log('Geometries in Memory', info.memory.geometries)
     }
 
     private portrait?: { view: SelectionPortraitRenderer; actor: Actor }
 
     public attachPortrait(canvas: HTMLCanvasElement, actor: Actor) {
+        if (this.destroyed) return
         this.portrait?.view.destroy()
         const view = new SelectionPortraitRenderer(canvas, actor)
         this.portrait = { view, actor }
@@ -158,34 +166,38 @@ export class Renderer {
     }
 
     public destroy() {
-        this.portrait?.view.destroy()
-        this.portrait = undefined
-        this.actorRendererList.forEach((renderer) => {
-            renderer.destroy()
-        })
-
-        // TODO fix "WARNING: Too many active WebGL contexts three"
-        this.ground.destroy()
-        this.basicRendererList.forEach((renderer) => renderer.destroy?.())
-        this.composer.passes.forEach((pass) => pass.dispose())
-        this.composer.dispose()
-        this.rtsCamera.destroy()
-        this.clock.dispose()
-        this.webGLRenderer.dispose() // TODO needed?
-
-        this.rootEl.removeChild(this.webGLRenderer.domElement)
-        if (stats.dom.parentElement === this.rootEl) stats.dom.remove()
+        if (this.destroyed) return
+        this.destroyed = true
 
         window.removeEventListener('resize', this.resize)
         window.removeEventListener('focus', this.handleWindowFocus)
         window.removeEventListener('blur', this.handleWindowBlur)
+        const statsWindow = window as StatsWindow
+        if (statsWindow.logStats === this.logStats) {
+            delete statsWindow.logStats
+            if (!this.showcase && stats.dom.parentElement === this.rootEl)
+                stats.dom.remove()
+        }
+        this.canvas.remove()
 
-        if (this.throttledTimeoutId) {
-            window.clearTimeout(this.throttledTimeoutId)
-        }
-        if (this.rafId) {
-            window.cancelAnimationFrame(this.rafId)
-        }
+        this.portrait?.view.destroy()
+        this.portrait = undefined
+        this.actorRendererList.forEach((renderer) => renderer.destroy())
+        this.ground.destroy()
+        this.basicRendererList.forEach((renderer) => renderer.destroy?.())
+        this.postProcessing?.destroy()
+        this.rtsCamera.destroy()
+        this.clock.dispose()
+
+        // Three.js can only dispose the backend after its initialization has succeeded.
+        void this.gpuReady
+            ?.then(
+                () => this.gpu.dispose(),
+                () => {},
+            )
+            .catch((error: unknown) => {
+                console.error('Unable to dispose the game renderer', error)
+            })
     }
 
     public groundDistance(raycaster: Raycaster) {
@@ -218,23 +230,11 @@ export class Renderer {
 
     private handleWindowFocus = () => {
         this.isWindowFocused = true
-        if (this.throttledTimeoutId) {
-            window.clearTimeout(this.throttledTimeoutId)
-            this.throttledTimeoutId = null
-        }
-        // Resume normal animation loop
-        this.animate()
     }
 
     private handleWindowBlur = () => {
         this.isWindowFocused = false
-        // Cancel the normal animation loop
-        if (this.rafId) {
-            window.cancelAnimationFrame(this.rafId)
-            this.rafId = null
-        }
-        // Start throttled rendering
-        this.throttledAnimate()
+        this.nextUnfocusedFrame = 0
     }
 
     public followActor(actor: Actor) {
@@ -257,8 +257,14 @@ export class Renderer {
 
     private autofocus(fallback: number, { deltaTime, elapsedTime }: ClockInfo) {
         const camera = this.rtsCamera.camera
-        if (elapsedTime >= this.nextFocusSample) {
+        const height = camera.position.y
+        const zoomed =
+            this.sampledCameraHeight !== undefined &&
+            Math.abs(height - this.sampledCameraHeight) >= height * 0.01
+
+        if (zoomed || elapsedTime >= this.nextFocusSample) {
             this.nextFocusSample = elapsedTime + AUTOFOCUS_INTERVAL
+            this.sampledCameraHeight = height
             camera.updateMatrixWorld()
             this.focusRay.near = camera.near
             this.focusRay.far = Math.min(camera.far, config.camera.maxHeight * 4)
@@ -274,95 +280,16 @@ export class Renderer {
             this.focusTarget = actorHit?.distance ?? terrainDistance ?? fallback
         }
         const target = this.focusTarget ?? fallback
-        this.focusDistance = MathUtils.damp(
-            this.focusDistance ?? target,
-            target,
-            8,
-            deltaTime,
-        )
+        // A wheel or pinch zoom moves the focus plane with the camera.
+        this.focusDistance = zoomed
+            ? target
+            : MathUtils.damp(
+                  this.focusDistance ?? target,
+                  target,
+                  AUTOFOCUS_DAMPING,
+                  deltaTime,
+              )
         return this.focusDistance
-    }
-
-    private addComposerPasses() {
-        const width = window.innerWidth
-        const height = window.innerHeight
-        const camera = this.rtsCamera.camera
-        const gameEffects = config.postProcessing.postprocessingEnabled
-
-        this.composer.addPass(new RenderPass(this.scene, camera))
-
-        // Outline
-        if (gameEffects && config.postProcessing.outlineEnabled) {
-            const outlineParams = {
-                edgeStrength: config.postProcessing.outlineEdgeStrength,
-                edgeGlow: config.postProcessing.outlineEdgeGlow,
-                edgeThickness: config.postProcessing.outlineEdgeThickness,
-                pulsePeriod: config.postProcessing.outlinePulsePeriod,
-            }
-            this.outlinePass = new OutlinePass(
-                new Vector2(width, height),
-                this.scene,
-                camera,
-            )
-            fixPackedDepthBackground(this.outlinePass.prepareMaskMaterial)
-
-            this.outlinePass.edgeStrength = outlineParams.edgeStrength
-            this.outlinePass.edgeGlow = outlineParams.edgeGlow
-            this.outlinePass.edgeThickness = outlineParams.edgeThickness
-            this.outlinePass.pulsePeriod = outlineParams.pulsePeriod
-            this.outlinePass.visibleEdgeColor.set(0x5eff64)
-            this.outlinePass.hiddenEdgeColor.set(0x5eff64)
-            this.composer.addPass(this.outlinePass)
-        }
-
-        // Bloom
-        if (gameEffects && config.postProcessing.bloomEnabled) {
-            const bloomPass = new UnrealBloomPass(
-                new Vector2(width, height),
-                1.5,
-                0.4,
-                0.85,
-            )
-            bloomPass.strength = config.postProcessing.bloomStrength
-            bloomPass.threshold = config.postProcessing.bloomThreshold
-            bloomPass.radius = config.postProcessing.bloomRadius
-            this.composer.addPass(bloomPass)
-        }
-
-        // Bokeh
-        if (this.showcase || config.postProcessing.bokehEnable) {
-            this.bokehPass = new BokehPass(this.scene, camera, {
-                focus: 5,
-                aperture: this.showcase
-                    ? SHOWCASE_BOKEH_APERTURE
-                    : config.postProcessing.bokehAperture,
-                maxblur: this.showcase
-                    ? SHOWCASE_BOKEH_MAX_BLUR
-                    : config.postProcessing.bokehMaxBlur,
-            })
-            fixPackedDepthBackground(this.bokehPass.materialBokeh)
-            if (this.showcase) {
-                const material = this.bokehPass.materialBokeh
-                material.fragmentShader = material.fragmentShader.replace(
-                    'vec2 dofblur9',
-                    `
-                        float edgeFade = smoothstep(0.12, 0.52, length(vUv - vec2(0.5)));
-                        vec2 blur = abs(dofblur);
-                        dofblur = mix(blur * 0.12, max(blur, vec2(maxblur * 0.4)) * 0.8, edgeFade);
-                        vec2 dofblur9
-                    `,
-                )
-            }
-            this.composer.addPass(this.bokehPass)
-        }
-
-        this.composer.addPass(new OutputPass())
-
-        // FXAA
-        if (gameEffects && config.postProcessing.FXAAEnabled) {
-            this.FXAAPass = new ShaderPass(FXAAShader)
-            this.composer.addPass(this.FXAAPass)
-        }
     }
 
     private loadRenderers() {
@@ -373,8 +300,8 @@ export class Renderer {
             )
             this.addBasicRenderer(this.standingSurfaceRenderer)
         }
-        this.addBasicRenderer(this.environment)
-        this.addBasicRenderer(this.water)
+        this.addBasicRenderer(this.environment, false)
+        this.addBasicRenderer(this.water, false)
 
         basicRenderers.forEach((BasicRenderer) => {
             this.addBasicRenderer(new BasicRenderer(this.game))
@@ -416,46 +343,21 @@ export class Renderer {
         this.rtsCamera.camera.aspect = aspect
         this.rtsCamera.camera.updateProjectionMatrix()
 
-        this.webGLRenderer.setPixelRatio(pixelRatio)
-        this.webGLRenderer.setSize(width, height)
-
-        if (config.postProcessing.postprocessingEnabled) {
-            this.composer.setSize(width, height)
-            this.composer.setPixelRatio(pixelRatio)
-        }
-
-        if (this.FXAAPass) {
-            this.FXAAPass.uniforms.resolution!.value.x = 1 / (width * pixelRatio)
-            this.FXAAPass.uniforms.resolution!.value.y = 1 / (height * pixelRatio)
-        }
-
-        if (this.bokehPass) {
-            this.bokehPass.setSize(width, height)
-        }
+        this.gpu.setPixelRatio(pixelRatio)
+        this.gpu.setSize(width, height)
     }
 
-    private rafId: number | null = null
-    private animate = () => {
+    private animate = (time: number) => {
+        if (this.destroyed) return
         if (!this.isWindowFocused) {
-            return
+            if (time < this.nextUnfocusedFrame) return
+            this.nextUnfocusedFrame = time + 1000 / config.core.unfocusedFpsLimit
         }
+
+        this.gpu.info.reset()
         stats.begin()
         this.render()
         stats.end()
-        this.rafId = window.requestAnimationFrame(this.animate)
-    }
-
-    private throttledTimeoutId: number | null = null
-    private throttledAnimate = () => {
-        if (this.isWindowFocused) {
-            return
-        }
-        stats.begin()
-        this.render()
-        stats.end()
-
-        const frameTime = 1000 / config.core.unfocusedFpsLimit
-        this.throttledTimeoutId = window.setTimeout(this.throttledAnimate, frameTime)
     }
 
     private render() {
@@ -476,48 +378,49 @@ export class Renderer {
                 ?.getPortraitModel(actor)
             view.render(
                 source,
-                this.webGLRenderer,
+                this.gpu,
                 this.scene,
                 this.environment.sun,
                 this.environment.ambient,
             )
         }
-        if (this.outlinePass) {
-            this.outlinePass.selectedObjects = this.player.selectedActors.length
-                ? this.getSelectedGroupList()
-                : []
+        if (!this.postProcessing) {
+            this.gpu.render(this.scene, this.rtsCamera.camera)
+            return
         }
 
-        if (this.showcase || config.postProcessing.postprocessingEnabled) {
-            if (this.bokehPass) {
-                const camera = this.rtsCamera.camera
-                const pitch = camera.rotation.x
-                // Focus where the center ray meets the ground, with a limit near the horizon.
-                const down = Math.max(0.25, -Math.sin(pitch))
-                const focus = camera.position.y / down
-                const bottomRayDrop =
-                    (Math.cos(pitch) * Math.cos(camera.rotation.z)) /
-                    camera.projectionMatrix.elements[5]!
-                const foregroundDepth =
-                    camera.position.y / (down + Math.abs(bottomRayDrop))
-                // Keep the foreground blur consistent across zoom levels and soften it overhead.
-                const depthSpan = Math.max(focus - foregroundDepth, focus * 0.2)
-                const uniforms = this.bokehPass.uniforms as Record<
-                    string,
-                    { value: number }
-                >
-                uniforms.focus!.value =
-                    !this.showcase && config.postProcessing.bokehAutofocus
-                        ? this.autofocus(focus, clockInfo)
-                        : focus
-                const aperture = this.showcase
-                    ? SHOWCASE_BOKEH_APERTURE
-                    : config.postProcessing.bokehAperture
-                uniforms.aperture!.value = (6 * aperture) / depthSpan
-            }
-            this.composer.render()
-        } else {
-            this.webGLRenderer.render(this.scene, this.rtsCamera.camera)
-        }
+        this.postProcessing.setSelection(
+            this.player.selectedActors.length ? this.getSelectedGroupList() : [],
+            elapsedTime,
+        )
+        if (this.postProcessing.depthOfFieldEnabled) this.updateDepthOfField(clockInfo)
+        this.postProcessing.render()
+    }
+
+    private updateDepthOfField(clockInfo: ClockInfo) {
+        const camera = this.rtsCamera.camera
+        const pitch = camera.rotation.x
+        // Focus where the center ray meets the ground, with a limit near the horizon.
+        const down = Math.max(0.25, -Math.sin(pitch))
+        const fallback = camera.position.y / down
+        const bottomRayDrop =
+            (Math.cos(pitch) * Math.cos(camera.rotation.z)) /
+            camera.projectionMatrix.elements[5]!
+        const settings = config.postProcessing
+        const focus =
+            !this.showcase && settings.bokehAutofocus
+                ? this.autofocus(fallback, clockInfo)
+                : fallback
+        const foregroundRatio = down / (down + Math.abs(bottomRayDrop))
+        const depthSpan = Math.max(focus * (1 - foregroundRatio), focus * 0.2, 0.2)
+        const aperture = this.showcase
+            ? 6 * SHOWCASE_BOKEH_APERTURE
+            : 4 * settings.bokehAperture
+
+        this.postProcessing?.setDepthOfField(
+            focus,
+            aperture / depthSpan,
+            this.showcase ? SHOWCASE_BOKEH_MAX_BLUR : settings.bokehMaxBlur,
+        )
     }
 }

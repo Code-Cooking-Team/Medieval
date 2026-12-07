@@ -32,7 +32,7 @@ test('an oblique mouse ray shows the Guildhall preview and places it on click', 
     camera.position.set(0, 2, 3)
     camera.lookAt(0, 0, 0)
     const renderer = {
-        webGLRenderer: { domElement: canvas },
+        canvas,
         rtsCamera: { camera },
         scene,
         groundDistance: ground.groundDistance.bind(ground),

@@ -1,4 +1,4 @@
-import { Vector2, type WebGLRenderer } from 'three'
+import { Vector2 } from 'three'
 
 export class SelectionDiv {
     private startPoint = new Vector2()
@@ -6,13 +6,13 @@ export class SelectionDiv {
     private pointBottomRight = new Vector2()
     private element = document.createElement('div')
 
-    constructor(private renderer: WebGLRenderer) {
+    constructor(private canvas: HTMLCanvasElement) {
         this.element.classList.add('selectBox')
         this.element.style.pointerEvents = 'none'
     }
 
     public onDown(event: PointerEvent) {
-        this.renderer.domElement.parentElement?.appendChild(this.element)
+        this.canvas.parentElement?.appendChild(this.element)
 
         this.element.style.left = event.clientX + 'px'
         this.element.style.top = event.clientY + 'px'

@@ -9,6 +9,7 @@ import {
     Fog,
     Object3D,
     type Scene,
+    type Texture,
     TextureLoader,
 } from 'three'
 
@@ -24,6 +25,7 @@ export class EnvironmentRenderer extends BasicRenderer {
     private readonly sky = new SkyRenderer()
     private readonly fog = new Fog(this.sky.horizon)
     private sunTarget = new Object3D()
+    private environmentMap?: Texture
     public readonly ambient = new AmbientLight(0xdae6e8, 0.1 * Math.PI)
 
     constructor(
@@ -34,14 +36,6 @@ export class EnvironmentRenderer extends BasicRenderer {
         super()
 
         this.scene.add(this.sky.mesh)
-        this.scene.onBeforeRender = () => {
-            // Depth and outline passes use override materials.
-            this.sky.mesh.visible = this.scene.overrideMaterial === null
-        }
-
-        this.scene.onAfterRender = () => {
-            this.sky.mesh.visible = true
-        }
 
         if (config.renderer.shadow) {
             this.sun.castShadow = true
@@ -66,7 +60,8 @@ export class EnvironmentRenderer extends BasicRenderer {
 
         const loader = new TextureLoader()
 
-        loader.load(hdrUrl, (texture) => {
+        this.environmentMap = loader.load(hdrUrl, (texture) => {
+            if (this.environmentMap !== texture) return
             texture.mapping = EquirectangularReflectionMapping
             this.scene.environment = texture
         })
@@ -134,7 +129,9 @@ export class EnvironmentRenderer extends BasicRenderer {
 
     public destroy() {
         this.sky.destroy()
-        this.scene.onBeforeRender = () => {}
-        this.scene.onAfterRender = () => {}
+        this.scene.environment = null
+        this.environmentMap?.dispose()
+        this.environmentMap = undefined
+        this.sun.shadow.dispose()
     }
 }

@@ -1,11 +1,22 @@
+import { BufferGeometry, Color, Float32BufferAttribute, Mesh, Vector3 } from 'three'
 import {
-    BufferGeometry,
-    Color,
-    Float32BufferAttribute,
-    Mesh,
-    ShaderMaterial,
-    Vector3,
-} from 'three'
+    asin,
+    atan,
+    cameraProjectionMatrixInverse,
+    cameraWorldMatrix,
+    Fn,
+    If,
+    mix,
+    positionGeometry,
+    smoothstep as shaderSmoothstep,
+    step,
+    uniform,
+    vec2,
+    vec3,
+    vec4,
+    vertexStage,
+} from 'three/tsl'
+import { type Node, NodeMaterial } from 'three/webgpu'
 
 const dayZenith = new Color(0x518dcc)
 const dayHorizon = new Color(0x9da99b)
@@ -27,96 +38,117 @@ export class SkyRenderer {
     )
 
     private readonly uniforms = {
-        zenith: { value: new Color() },
-        horizon: { value: new Color() },
-        belowHorizon: { value: new Color() },
-        sunDirection: { value: new Vector3() },
-        sunColor: { value: new Color() },
-        starOpacity: { value: 0 },
+        zenith: uniform(new Color()),
+        horizon: uniform(new Color()),
+        belowHorizon: uniform(new Color()),
+        sunDirection: uniform(new Vector3()),
+        sunColor: uniform(new Color()),
+        starOpacity: uniform(0),
     }
 
-    private readonly material = new ShaderMaterial({
-        uniforms: this.uniforms,
-        depthWrite: false,
-        // Three.js applies scene fog after tone mapping on the direct render path.
-        toneMapped: false,
-        vertexShader: `
-            varying vec3 viewRay;
-
-            void main() {
-                vec4 view = inverse(projectionMatrix) * vec4(position.xy, 0.0, 1.0);
-                viewRay = transpose(mat3(viewMatrix)) * view.xyz;
-                // Place the sky on the far plane so it only fills uncovered pixels.
-                #ifdef USE_REVERSED_DEPTH_BUFFER
-                    gl_Position = vec4(position.xy, 0.0, 1.0);
-                #else
-                    gl_Position = vec4(position.xy, 1.0, 1.0);
-                #endif
-            }
-        `,
-        fragmentShader: `
-            #include <common>
-            uniform vec3 zenith;
-            uniform vec3 horizon;
-            uniform vec3 belowHorizon;
-            uniform vec3 sunDirection;
-            uniform vec3 sunColor;
-            uniform float starOpacity;
-            varying vec3 viewRay;
-
-            float hash(vec2 cell) {
-                vec3 p = fract(vec3(cell.xyx) * 0.1031);
-                p += dot(p, p.yzx + 33.33);
-                return fract((p.x + p.y) * p.z);
-            }
-
-            void main() {
-                vec3 ray = normalize(viewRay);
-                // Lower the sky gradient so it stays visible from the elevated camera.
-                float skyElevation = ray.y + 0.35;
-                vec3 color = mix(horizon, zenith, smoothstep(0.01, 0.65, skyElevation));
-                color = mix(color, belowHorizon, smoothstep(0.16, 0.85, -skyElevation));
-
-                float sunDistance = max(0.0, 1.0 - dot(ray, sunDirection));
-                float halo = 0.55 * exp(-sunDistance * 850.0)
-                    + 0.24 * exp(-sunDistance * 75.0)
-                    + 0.10 * exp(-sunDistance * 14.0);
-                color += sunColor * halo * smoothstep(-0.07, 0.035, sunDirection.y);
-
-                float disc = 1.0 - smoothstep(0.000045, 0.000075, sunDistance);
-                disc *= smoothstep(0.0, 0.012, sunDirection.y) * step(0.0, ray.y);
-                // Keep the daytime core near white after the composer's tone mapping.
-                float intensity = mix(1.4, 48.0, smoothstep(0.12, 0.32, sunDirection.y));
-                color = mix(color, sunColor * intensity, disc);
-
-                if (starOpacity > 0.0 && skyElevation > 0.0 && ray.y < 0.995) {
-                    vec2 grid = vec2(atan(ray.z, ray.x) / (2.0 * PI) + 0.5,
-                        asin(ray.y) / PI + 0.5) * vec2(240.0, 120.0);
-                    vec2 cell = floor(grid);
-                    cell.x = mod(cell.x, 240.0);
-                    float seed = hash(cell);
-                    vec2 center = 0.25 + 0.5 * vec2(hash(cell + 17.0), hash(cell + 31.0));
-                    float star = (1.0 - smoothstep(0.035, 0.12, length(fract(grid) - center)))
-                        * smoothstep(0.92, 1.0, seed);
-                    float visibility = smoothstep(0.0, 0.12, skyElevation)
-                        * (1.0 - smoothstep(0.96, 0.995, ray.y));
-                    color += vec3(0.65, 0.76, 1.0) * star * visibility * starOpacity;
-                }
-
-                gl_FragColor = vec4(color, 1.0);
-                #include <colorspace_fragment>
-            }
-        `,
-    })
+    private readonly material = new NodeMaterial()
 
     public readonly mesh = new Mesh(this.geometry, this.material)
     public readonly horizon = this.uniforms.horizon.value
 
     constructor() {
+        this.material.depthWrite = false
+        this.material.toneMapped = false
+        this.material.fog = false
+        this.material.vertexNode = Fn(({ renderer }) =>
+            vec4(positionGeometry.xy, renderer.reversedDepthBuffer ? 0 : 1, 1),
+        )()
+        this.material.fragmentNode = this.skyColor()
         this.mesh.frustumCulled = false
         // Fill only pixels left by opaque geometry, before transparent water.
         this.mesh.renderOrder = Infinity
         this.mesh.raycast = () => {}
+    }
+
+    private skyColor() {
+        const { zenith, horizon, belowHorizon, sunDirection, sunColor, starOpacity } =
+            this.uniforms
+        const worldRay = vertexStage(
+            cameraWorldMatrix.mul(
+                vec4(
+                    cameraProjectionMatrixInverse.mul(vec4(positionGeometry.xy, 0.5, 1))
+                        .xyz,
+                    0,
+                ),
+            ).xyz,
+        )
+
+        return Fn(() => {
+            const ray = worldRay.normalize().toVar()
+            const skyElevation = ray.y.add(0.35)
+            const color = mix(
+                horizon,
+                zenith,
+                shaderSmoothstep(0.01, 0.65, skyElevation),
+            ).toVar()
+            color.assign(
+                mix(
+                    color,
+                    belowHorizon,
+                    shaderSmoothstep(0.16, 0.85, skyElevation.negate()),
+                ),
+            )
+
+            const sunDistance = ray.dot(sunDirection).oneMinus().max(0).toVar()
+            const halo = sunDistance
+                .mul(-850)
+                .exp()
+                .mul(0.55)
+                .add(sunDistance.mul(-75).exp().mul(0.24))
+                .add(sunDistance.mul(-14).exp().mul(0.1))
+            color.addAssign(
+                sunColor.mul(halo).mul(shaderSmoothstep(-0.07, 0.035, sunDirection.y)),
+            )
+
+            const disc = shaderSmoothstep(0.000045, 0.000075, sunDistance)
+                .oneMinus()
+                .mul(shaderSmoothstep(0, 0.012, sunDirection.y))
+                .mul(step(0, ray.y))
+            const intensity = mix(1.4, 48, shaderSmoothstep(0.12, 0.32, sunDirection.y))
+            color.assign(mix(color, sunColor.mul(intensity), disc))
+
+            If(
+                starOpacity
+                    .greaterThan(0)
+                    .and(ray.y.greaterThan(0))
+                    .and(ray.y.lessThan(0.995)),
+                () => {
+                    const grid = vec2(
+                        atan(ray.z, ray.x)
+                            .div(2 * Math.PI)
+                            .add(0.5),
+                        asin(ray.y).div(Math.PI).add(0.5),
+                    )
+                        .mul(vec2(240, 120))
+                        .toVar()
+                    const cell = vec2(grid.x.floor().mod(240), grid.y.floor()).toVar()
+                    const seed = starHash(cell)
+                    const center = vec2(starHash(cell.add(17)), starHash(cell.add(31)))
+                        .mul(0.5)
+                        .add(0.25)
+                    const star = shaderSmoothstep(
+                        0.035,
+                        0.12,
+                        grid.fract().sub(center).length(),
+                    )
+                        .oneMinus()
+                        .mul(shaderSmoothstep(0.92, 1, seed))
+                    const visibility = shaderSmoothstep(0, 0.12, ray.y).mul(
+                        shaderSmoothstep(0.96, 0.995, ray.y).oneMinus(),
+                    )
+                    color.addAssign(
+                        vec3(0.65, 0.76, 1).mul(star).mul(visibility).mul(starOpacity),
+                    )
+                },
+            )
+
+            return vec4(color, 1)
+        })()
     }
 
     public update(sun: Vector3, target: Vector3, phase?: number) {
@@ -150,6 +182,12 @@ export class SkyRenderer {
         this.material.dispose()
     }
 }
+
+const starHash = Fn(([cell]: [Node<'vec2'>]) => {
+    const p = vec3(cell.xyx).mul(0.1031).fract().toVar()
+    p.addAssign(p.dot(p.yzx.add(33.33)))
+    return p.x.add(p.y).mul(p.z).fract()
+})
 
 function smoothstep(min: number, max: number, value: number) {
     const t = Math.max(0, Math.min(1, (value - min) / (max - min)))

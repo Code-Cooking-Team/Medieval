@@ -49,7 +49,7 @@ export class BuildInteractions {
         public renderer: Renderer,
         public player: HumanPlayer,
     ) {
-        this.el = this.renderer.webGLRenderer.domElement
+        this.el = this.renderer.canvas
         this.finder = new RaycastFinder(game, renderer)
     }
 

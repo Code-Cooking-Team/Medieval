@@ -42,7 +42,7 @@ function withSelectionCanvas(
     const camera = new PerspectiveCamera(60, window.innerWidth / window.innerHeight)
     const targets = [target, buildingTarget]
     const renderer = {
-        webGLRenderer: { domElement: canvas },
+        canvas,
         rtsCamera: { camera },
         getInteractionObjectList: () => targets,
         pickStandingSurfaceMarker: () => undefined,

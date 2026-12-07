@@ -13,13 +13,13 @@ import {
     type Intersection,
     LinearSRGBColorSpace,
     Mesh,
-    type MeshStandardMaterial,
     Object3D,
     type Raycaster,
     Vector3,
 } from 'three'
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { type MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { createCliffGeometry } from './createCliffGeometry'
 import { createCliffShelfGeometry } from './createCliffShelfGeometry'
@@ -77,15 +77,15 @@ function rockGeometry(variant: number, width: number, height: number) {
 
 export class TerrainRocks {
     public readonly group = new Group()
-    private readonly cliffs: Mesh<BufferGeometry, MeshStandardMaterial>
-    private readonly shelves: Mesh<BufferGeometry, MeshStandardMaterial>
+    private readonly cliffs: Mesh<BufferGeometry, MeshStandardNodeMaterial>
+    private readonly shelves: Mesh<BufferGeometry, MeshStandardNodeMaterial>
     private shelfRevision: number
     private readonly batches: InstancedMesh[]
 
     constructor(
         private readonly world: World,
         private readonly tileSize: number,
-        groundMaterial: MeshStandardMaterial,
+        groundMaterial: MeshStandardNodeMaterial,
     ) {
         this.cliffs = new Mesh(createCliffGeometry(world, tileSize), groundMaterial)
         this.cliffs.receiveShadow = true

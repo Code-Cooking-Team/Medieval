@@ -1,11 +1,12 @@
 import { config } from '+config'
 import { actorByType } from '+game/actors'
 import { type BuildingActor } from '+game/core/BuildingActor'
+import { RTSCamera } from '+game/core/RTSCamera'
 import { Game } from '+game/Game'
 import { HumanPlayer } from '+game/player/HumanPlayer'
 import { InteractionsManager } from '+game/player/interaction/InteractionsManager'
 import { SelectInteractions } from '+game/player/interaction/methods/SelectInteractions'
-import { Renderer } from '+game/Renderer'
+import { type Renderer } from '+game/Renderer'
 import { type ActorType } from '+game/types'
 import { Tile } from '+game/world/Tile'
 import { World } from '+game/world/World'
@@ -25,9 +26,13 @@ import {
     Object3D,
     PlaneGeometry,
     PointLight,
+    type Raycaster,
+    ReinhardToneMapping,
+    Scene,
     Sphere,
     Vector2,
     Vector3,
+    WebGLRenderer,
 } from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js'
@@ -75,13 +80,16 @@ const game = new Game(
     ),
     [player],
 )
-const renderer = new Renderer(game, player, document.body)
-const {
-    scene,
-    webGLRenderer: webgl,
-    rtsCamera: { camera },
-} = renderer
-scene.clear()
+const webgl = new WebGLRenderer({
+    antialias: true,
+    powerPreference: 'high-performance',
+    reversedDepthBuffer: true,
+})
+webgl.toneMapping = ReinhardToneMapping
+webgl.toneMappingExposure = Math.pow(config.renderer.exposure, 4)
+const scene = new Scene()
+const rtsCamera = new RTSCamera(webgl.domElement)
+const { camera } = rtsCamera
 scene.background = new Color(0x859fb4)
 webgl.setPixelRatio(1)
 webgl.setSize(800, 600)
@@ -120,9 +128,15 @@ for (const actors of actorRenderers) {
     actors.group.position.set(-8, 0, -8)
     actors.init()
 }
-renderer.getInteractionObjectList = () =>
-    actorRenderers.flatMap((item) => item.getInteractionShapes())
-renderer.groundDistance = (raycaster) => raycaster.intersectObject(ground)[0]?.distance
+const renderer = {
+    canvas: webgl.domElement,
+    scene,
+    rtsCamera,
+    getInteractionObjectList: () =>
+        actorRenderers.flatMap((item) => item.getInteractionShapes()),
+    groundDistance: (raycaster: Raycaster) =>
+        raycaster.intersectObject(ground)[0]?.distance,
+} as unknown as Renderer
 
 type Layout = 'empty' | BuildingLayout | 'mixed'
 type View = 'near' | 'mixed' | 'far'

@@ -1,5 +1,20 @@
-import { expect, it } from 'bun:test'
-import { Box3, BoxGeometry, Group, Mesh, OrthographicCamera, Vector3 } from 'three'
+import { type Actor } from '+game/core/Actor'
+
+import { expect, it, spyOn } from 'bun:test'
+import {
+    AmbientLight,
+    Box3,
+    BoxGeometry,
+    DirectionalLight,
+    Group,
+    Mesh,
+    NoToneMapping,
+    OrthographicCamera,
+    Scene,
+    SRGBColorSpace,
+    Vector3,
+} from 'three'
+import { WebGPURenderer } from 'three/webgpu'
 
 import { SelectionPortraitRenderer } from './SelectionPortraitRenderer'
 
@@ -40,4 +55,48 @@ it('keeps the human portrait camera fixed as equipment and animation bounds chan
     view.frameModel()
     expect(view.camera.projectionMatrix.equals(projection)).toBe(true)
     expect(view.camera.position.equals(position)).toBe(true)
+})
+
+it('waits for the GPU before rendering and disposes a portrait cancelled during initialization', async () => {
+    const ready = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    const init = spyOn(WebGPURenderer.prototype, 'init').mockImplementation(
+        async function (this: WebGPURenderer) {
+            await ready.promise
+            Object.defineProperty(this, 'initialized', { value: true })
+            return this
+        },
+    )
+    const render = spyOn(WebGPURenderer.prototype, 'render').mockImplementation(() => {})
+    const dispose = spyOn(WebGPURenderer.prototype, 'dispose').mockImplementation(
+        async () => released.resolve(),
+    )
+
+    try {
+        const view = new SelectionPortraitRenderer(
+            document.createElement('canvas'),
+            {} as Actor,
+        )
+        view.render(
+            new Mesh(new BoxGeometry()),
+            {
+                toneMapping: NoToneMapping,
+                toneMappingExposure: 1,
+                outputColorSpace: SRGBColorSpace,
+            },
+            new Scene(),
+            new DirectionalLight(),
+            new AmbientLight(),
+        )
+        expect(render).not.toHaveBeenCalled()
+        view.destroy()
+        expect(dispose).not.toHaveBeenCalled()
+        ready.resolve()
+        await released.promise
+        expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+        init.mockRestore()
+        render.mockRestore()
+        dispose.mockRestore()
+    }
 })

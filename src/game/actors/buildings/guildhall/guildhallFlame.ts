@@ -1,9 +1,73 @@
-import { Color, DoubleSide, type Group, Mesh, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { config } from '+config'
 
-export const guildhallFlameTime = { value: 0 }
+import {
+    DoubleSide,
+    type Group,
+    InstancedMesh,
+    Mesh,
+    MeshBasicMaterial,
+    Vector3,
+} from 'three'
+import {
+    color,
+    float,
+    Fn,
+    instanceIndex,
+    mix,
+    positionGeometry,
+    positionLocal,
+    smoothstep,
+    uniform,
+    vec3,
+    vertexStage,
+} from 'three/tsl'
+
+export const guildhallFlameTime = uniform(0)
+
+function createFlameMaterial(base: number, span: number) {
+    const height = positionGeometry.y.sub(base).div(span).saturate()
+    const phase = Fn(({ object }) =>
+        object instanceof InstancedMesh
+            ? guildhallFlameTime.add(float(instanceIndex).mul(1.7))
+            : guildhallFlameTime,
+    )()
+    const positionNode = Fn(({ object }) => {
+        const tip = height.mul(height)
+        const sway = vec3(
+            phase.mul(3.2).sub(height.mul(4)).sin().mul(0.13),
+            phase.mul(4.1).sin().mul(0.14),
+            phase.mul(2.7).sub(height.mul(3)).sin().mul(0.11),
+        )
+        const scale = object instanceof InstancedMesh ? config.renderer.tileSize : 1
+        return positionLocal.add(sway.mul(tip).mul(scale))
+    })()
+
+    const localPosition = vertexStage(positionGeometry)
+    const flameHeight = vertexStage(height)
+    const flamePhase = vertexStage(phase)
+    const flow = flameHeight
+        .mul(14)
+        .sub(flamePhase.mul(5))
+        .add(localPosition.x.mul(8).add(localPosition.z.mul(5)).sin().mul(1.2))
+        .sin()
+    const heat = float(1.05).sub(flameHeight).add(flow.mul(0.14)).saturate()
+    const orange = mix(
+        color(0xff681c).mul(1.8),
+        color(0xff9124).mul(3.5),
+        smoothstep(0.05, 0.56, heat),
+    )
+    const colorNode = mix(orange, color(0xfff0b5).mul(7), smoothstep(0.62, 1, heat))
+
+    // The WebGPU node library copies these properties onto its MeshBasicNodeMaterial.
+    // The separate WebGL portrait and benchmark can still use the base material.
+    return Object.assign(
+        new MeshBasicMaterial({ name: 'fire', side: DoubleSide, color: 0xff9124 }),
+        { positionNode, colorNode },
+    )
+}
 
 export function applyGuildhallFlame(model: Group) {
-    let material: ShaderMaterial | undefined
+    let material: MeshBasicMaterial | undefined
     model.traverse((node) => {
         if (!(node instanceof Mesh) || node.material.name !== 'fire') return
 
@@ -18,61 +82,7 @@ export function applyGuildhallFlame(model: Group) {
         node.position.sub(offset.multiply(node.scale).applyQuaternion(node.quaternion))
         node.scale.multiply(scale)
 
-        material ??= new ShaderMaterial({
-            name: 'fire',
-            side: DoubleSide,
-            uniforms: {
-                time: guildhallFlameTime,
-                heightRange: { value: new Vector2(min.y, max.y - min.y) },
-                ember: { value: new Color(0xff681c).multiplyScalar(1.8) },
-                orange: { value: new Color(0xff9124).multiplyScalar(3.5) },
-                core: { value: new Color(0xfff0b5).multiplyScalar(7) },
-            },
-            vertexShader: /* glsl */ `
-                uniform float time;
-                uniform vec2 heightRange;
-                varying vec3 flamePosition;
-                varying float phase;
-
-                void main() {
-                    float height = clamp((position.y - heightRange.x) / heightRange.y, 0.0, 1.0);
-                    flamePosition = vec3(position.x, height, position.z);
-                    phase = time;
-                    #ifdef USE_INSTANCING
-                        phase += dot(instanceMatrix[3].xz, vec2(1.7, 2.3));
-                    #endif
-
-                    // Keep the base in the hearth and let the tip sway and stretch.
-                    float tip = height * height;
-                    vec3 transformed = position;
-                    transformed.x += tip * 0.13 * sin(phase * 3.2 - height * 4.0);
-                    transformed.z += tip * 0.11 * sin(phase * 2.7 - height * 3.0);
-                    transformed.y += tip * 0.14 * sin(phase * 4.1);
-                    #include <project_vertex>
-                }
-            `,
-            fragmentShader: /* glsl */ `
-                uniform vec3 ember;
-                uniform vec3 orange;
-                uniform vec3 core;
-                varying vec3 flamePosition;
-                varying float phase;
-
-                void main() {
-                    // Warm streaks travel up through the orange body of the flame.
-                    float height = flamePosition.y;
-                    float flow = sin(height * 14.0 - phase * 5.0
-                        + 1.2 * sin(flamePosition.x * 8.0 + flamePosition.z * 5.0));
-                    float heat = clamp(1.05 - height + flow * 0.14, 0.0, 1.0);
-                    vec3 color = mix(ember, orange, smoothstep(0.05, 0.56, heat));
-                    // The white-hot base drives bloom while the tips stay orange.
-                    color = mix(color, core, smoothstep(0.62, 1.0, heat));
-                    gl_FragColor = vec4(color, 1.0);
-                    #include <tonemapping_fragment>
-                    #include <colorspace_fragment>
-                }
-            `,
-        })
+        material ??= createFlameMaterial(min.y, Math.max(max.y - min.y, 0.0001))
         node.material = material
         node.castShadow = false
     })

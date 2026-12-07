@@ -13,18 +13,22 @@ import {
     Scene,
     SkinnedMesh,
     Vector3,
-    WebGLRenderer,
 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { pass } from 'three/tsl'
+import { RenderPipeline, WebGPURenderer } from 'three/webgpu'
 
 import { selectionPortraitSize } from './selectionPortraitLayout'
 
 /** A transparent, shadow-free view. Geometry/materials remain owned by the game. */
 export class SelectionPortraitRenderer {
-    private renderer: WebGLRenderer
+    private readonly renderer: WebGPURenderer
+    private readonly initialization: Promise<void>
     private scene = new Scene()
     private camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000)
     private root = new Group()
+    private scenePass = pass(this.scene, this.camera)
+    private pipeline?: RenderPipeline
     private sun = new DirectionalLight()
     private ambient = new AmbientLight()
     private model?: Object3D
@@ -42,10 +46,12 @@ export class SelectionPortraitRenderer {
         this.human = isHumanActor(actor)
         const { width, height } = selectionPortraitSize(this.human)
         this.aspect = width / height
-        this.renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true })
-        this.renderer.setClearColor(0, 0)
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-        this.renderer.setSize(width, height, false)
+        this.renderer = new WebGPURenderer({ canvas, alpha: true, antialias: true })
+        this.initialization = this.initialize(width, height)
+        void this.initialization.catch((error: unknown) => {
+            if (!this.disposed)
+                console.error('Unable to initialize the selection portrait', error)
+        })
         this.scene.add(this.root, this.sun, this.sun.target, this.ambient)
         if (isBuildingActor(actor)) {
             const { model, promise } = actor.blueprint.getPlaceholder(actor.seed)
@@ -60,13 +66,27 @@ export class SelectionPortraitRenderer {
         }
     }
 
+    private async initialize(width: number, height: number) {
+        await this.renderer.init()
+        if (this.disposed) return
+        this.renderer.setClearColor(0, 0)
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+        this.renderer.setSize(width, height, false)
+        // Carry the scene's transparent background through the canvas color transform.
+        this.pipeline = new RenderPipeline(this.renderer, this.scenePass)
+    }
+
     public render(
         source: Object3D | undefined,
-        main: WebGLRenderer,
+        main: Pick<
+            WebGPURenderer,
+            'toneMapping' | 'toneMappingExposure' | 'outputColorSpace'
+        >,
         environment: Scene,
         sun: DirectionalLight,
         ambient: AmbientLight,
     ) {
+        if (this.disposed || !this.pipeline) return
         if (source) {
             const nodes: Object3D[] = []
             source.traverse((node) => nodes.push(node))
@@ -102,7 +122,7 @@ export class SelectionPortraitRenderer {
         this.renderer.toneMapping = main.toneMapping
         this.renderer.toneMappingExposure = main.toneMappingExposure
         this.renderer.outputColorSpace = main.outputColorSpace
-        this.renderer.render(this.scene, this.camera)
+        this.pipeline.render()
     }
 
     private frameModel() {
@@ -157,12 +177,23 @@ export class SelectionPortraitRenderer {
         })
         this.root.clear()
         this.model = undefined
+        this.sources = []
+        this.copies = []
     }
 
     public destroy() {
+        if (this.disposed) return
         this.disposed = true
         this.releaseModel()
-        this.renderer.dispose()
-        this.renderer.forceContextLoss()
+        this.pipeline?.dispose()
+        this.scenePass.dispose()
+        void this.initialization
+            .catch(() => undefined)
+            .then(() => {
+                if (this.renderer.initialized) return this.renderer.dispose()
+            })
+            .catch((error: unknown) =>
+                console.error('Unable to dispose the selection portrait', error),
+            )
     }
 }

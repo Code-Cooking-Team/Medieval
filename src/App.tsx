@@ -50,6 +50,7 @@ function App() {
     const [selectedBuilding, setSelectedBuilding] = useState<ActorType>()
     const [controlHints, setControlHints] = useState<ControlHints>()
     const [renderer, setRenderer] = useState<Renderer>()
+    const [rendererFailed, setRendererFailed] = useState(false)
     const [started, setStarted] = useState(false)
     const [rightMenuOpen, setRightMenuOpen] = useState(false)
     const [mode, setMode] = useState<'showcase' | 'play'>('showcase')
@@ -119,18 +120,13 @@ function App() {
 
     useEffect(() => {
         const renderer = new Renderer(game, humanPlayer, gameRootEl)
-        const interactions = new InteractionsManager(
-            game,
-            renderer,
-            humanPlayer,
-            setControlHints,
-        )
-        interactionsRef.current = interactions
-
-        renderer.init(isShowcase)
-        setRenderer(renderer)
-        interactions.setMenuOpen(true)
-        if (!isShowcase) interactions.init()
+        const gameWindow = window as Window & { game?: Game }
+        let cancelled = false
+        let interactions: InteractionsManager | undefined
+        setRenderer(undefined)
+        setRendererFailed(false)
+        setStarted(false)
+        setSelectedBuilding(humanPlayer.selectedBuilding)
 
         const started = () => setStarted(true)
         const stopped = () => setStarted(false)
@@ -145,29 +141,49 @@ function App() {
         humanPlayer.emitter.on('selectBuilding', selectBuilding)
         humanPlayer.emitter.on('unselectBuilding', unselectBuilding)
 
-        game.start()
-
-        const anyWindow = window as any
-        anyWindow.game = game
+        void renderer
+            .init(isShowcase)
+            .then(() => {
+                if (cancelled) return
+                if (!isShowcase) {
+                    interactions = new InteractionsManager(
+                        game,
+                        renderer,
+                        humanPlayer,
+                        setControlHints,
+                    )
+                    interactions.setMenuOpen(true)
+                    interactions.init()
+                    interactionsRef.current = interactions
+                }
+                game.start()
+                gameWindow.game = game
+                setRenderer(renderer)
+            })
+            .catch((error: unknown) => {
+                if (cancelled) return
+                renderer.destroy()
+                setRendererFailed(true)
+                console.error('Unable to initialize the game renderer', error)
+            })
 
         return () => {
+            cancelled = true
             interactionsRef.current = undefined
-            game.stop()
-
-            interactions.destroy()
-            renderer.destroy()
-
+            if (gameWindow.game === game) delete gameWindow.game
             game.emitter.off('started', started)
             game.emitter.off('stopped', stopped)
-
             humanPlayer.emitter.off('selectBuilding', selectBuilding)
             humanPlayer.emitter.off('unselectBuilding', unselectBuilding)
+            game.stop()
+            interactions?.destroy()
+            renderer.destroy()
         }
     }, [game, humanPlayer, isShowcase])
 
     useEffect(() => {
         interactionsRef.current?.setMenuOpen(isShowcase || gameMenuOpen)
-    }, [gameMenuOpen, game, isShowcase])
+    }, [gameMenuOpen, game, isShowcase, renderer])
 
     useEffect(() => {
         if (isShowcase) return
@@ -178,6 +194,14 @@ function App() {
 
     return (
         <>
+            {rendererFailed && (
+                <div
+                    role="alert"
+                    className="fixed bottom-4 left-4 z-30 rounded-lg bg-black/80 p-3 text-white"
+                >
+                    The game renderer could not start.
+                </div>
+            )}
             {!isShowcase && (
                 <SettlementStatus
                     game={game}
@@ -188,7 +212,10 @@ function App() {
             {!isShowcase && !gameMenuOpen && (
                 <div className="game-selection-hud">
                     {controlHints && <ControlHintBar hints={controlHints} />}
-                    <SelectedList humanPlayer={humanPlayer} renderer={renderer} />
+                    <SelectedList
+                        humanPlayer={humanPlayer}
+                        renderer={renderer?.game === game ? renderer : undefined}
+                    />
                 </div>
             )}
             {(isShowcase || gameMenuOpen) && (
@@ -307,9 +334,11 @@ function App() {
                                 <div className="mt-auto flex items-center justify-center gap-2 border-0 border-t border-solid border-game-gold/60 bg-black/45 p-4 backdrop-blur-[15px]">
                                     <Button
                                         label={started ? 'Stop' : 'Start'}
-                                        onClick={() =>
-                                            started ? game.stop() : game.start()
-                                        }
+                                        onClick={() => {
+                                            if (renderer?.game !== game) return
+                                            if (started) game.stop()
+                                            else game.start()
+                                        }}
                                     />
                                     {!started && (
                                         <Button
