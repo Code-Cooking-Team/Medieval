@@ -21,6 +21,7 @@ import {
     MeshBasicMaterial,
     NotEqualDepth,
     type Object3D,
+    PointLight,
     Sprite,
     SpriteMaterial,
 } from 'three'
@@ -39,6 +40,7 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
 
     protected actorGroupMap = new Map<TActor, Group>()
     private actorInteractionShapeMap = new Map<Mesh, TActor>()
+    private localLights = new Map<Group, { light: PointLight; nightOnly: boolean }>()
 
     constructor(
         public game: Game,
@@ -61,6 +63,11 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
     public destroy() {
         this.game.emitter.off('actorAdded', this.handleActorAdded)
         this.game.emitter.off('actorRemoved', this.handleActorRemoved)
+        for (const { light } of this.localLights.values()) {
+            light.removeFromParent()
+            light.dispose()
+        }
+        this.localLights.clear()
     }
 
     public createActorModel(
@@ -110,6 +117,37 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
         this.updatePosition(clockInfo)
         this.updateHP()
         this.updateSelect()
+        for (const { light, nightOnly } of this.localLights.values()) {
+            light.visible =
+                config.renderer.light &&
+                (!nightOnly || (config.renderer.dayAndNightMode && this.game.isNight))
+        }
+    }
+
+    protected addLocalLight(
+        group: Group,
+        {
+            color,
+            intensity,
+            range,
+            position,
+            nightOnly = true,
+        }: {
+            color: number
+            intensity: number
+            range: number
+            position: [x: number, y: number, z: number]
+            nightOnly?: boolean
+        },
+    ) {
+        const { tileSize } = config.renderer
+        // Scale intensity with distance squared to preserve falloff in tile units.
+        const light = new PointLight(color, intensity * tileSize ** 2, range * tileSize)
+        light.castShadow = false
+        light.position.set(...position).multiplyScalar(tileSize)
+        this.localLights.set(group, { light, nightOnly })
+        group.add(light)
+        return light
     }
 
     public getPortraitModel(actor: TActor) {
@@ -164,6 +202,12 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
                 this.actorInteractionShapeMap.delete(shape)
                 break
             }
+        }
+        const localLight = this.localLights.get(group)
+        if (localLight) {
+            localLight.light.removeFromParent()
+            localLight.light.dispose()
+            this.localLights.delete(group)
         }
         this.group.remove(group)
         this.actorGroupMap.delete(actor)

@@ -4,7 +4,7 @@ import { InstancedBuildingRenderer } from '+game/renderer/lib/InstancedBuildingR
 import { ActorType } from '+game/types'
 import { type Tile } from '+game/world/Tile'
 
-import { AxesHelper, PointLight } from 'three'
+import { AxesHelper } from 'three'
 
 import { type HouseActor } from './HouseActor'
 import { type HouseBlueprint } from './HouseBlueprint'
@@ -21,12 +21,12 @@ export class HouseRenderer extends InstancedBuildingRenderer<HouseActor> {
 
         const ts = config.renderer.tileSize
 
-        if (config.renderer.light) {
-            const light = new PointLight(0xfa840e, 5, 15 * ts)
-            light.position.set(1 * ts, 2 * ts, 1 * ts)
-            light.castShadow = true
-            group.add(light)
-        }
+        this.addLocalLight(group, {
+            color: 0xffa44f,
+            intensity: 5,
+            range: 18,
+            position: [1, 2, 1],
+        })
         if (config.debug.wireModel) {
             const midlePointHelper = new AxesHelper(ts * 5)
             group.add(midlePointHelper)

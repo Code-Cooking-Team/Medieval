@@ -37,7 +37,7 @@ export const { config, resetConfig, saveConfig } = createConfig({
         shadow: true,
         shadowResolution: select('1280', ['512', '1024', '1280', '2048', '4096']),
         treeWaving: true,
-        light: false,
+        light: true,
         diagonals: 'random' as Diagonals,
     },
 

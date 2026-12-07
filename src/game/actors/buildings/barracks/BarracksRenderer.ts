@@ -4,7 +4,7 @@ import { InstancedBuildingRenderer } from '+game/renderer/lib/InstancedBuildingR
 import { ActorType } from '+game/types'
 import { type Tile } from '+game/world/Tile'
 
-import { AxesHelper, PointLight } from 'three'
+import { AxesHelper } from 'three'
 
 import { type BarracksActor } from './BarracksActor'
 import { type BarracksBlueprint } from './BarracksBlueprint'
@@ -22,13 +22,12 @@ export class BarracksRenderer extends InstancedBuildingRenderer<BarracksActor> {
 
         const ts = config.renderer.tileSize
 
-        if (config.renderer.light) {
-            const light = new PointLight(0xfa840e, 5, 15 * ts)
-            light.position.set(3 * ts, 7 * ts, 3 * ts)
-
-            light.castShadow = true
-            group.add(light)
-        }
+        this.addLocalLight(group, {
+            color: 0xffa44f,
+            intensity: 7,
+            range: 24,
+            position: [5, 2, -3],
+        })
         if (config.debug.wireModel) {
             const midlePointHelper = new AxesHelper(ts * 5)
             group.add(midlePointHelper)

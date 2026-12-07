@@ -12,6 +12,7 @@ import {
     Vector3,
     WebGPUCoordinateSystem,
 } from 'three'
+import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js'
 import { WebGPURenderer } from 'three/webgpu'
 
 import { actorRenderers, basicRenderers } from './actors'
@@ -79,6 +80,9 @@ export class Renderer {
         public player: HumanPlayer,
         public rootEl: HTMLElement,
     ) {
+        // 512 lights, 64px screen tiles, 16 depth slices, and 24 lights per cluster.
+        // Three.js fits the grid to each render target on both backends.
+        this.gpu.lighting = new ClusteredLighting(512, 64, 16, 24)
         this.gpu.toneMapping = ReinhardToneMapping
         this.gpu.toneMappingExposure = Math.pow(config.renderer.exposure, 4.0)
 
@@ -189,7 +193,7 @@ export class Renderer {
         this.rtsCamera.destroy()
         this.clock.dispose()
 
-        // Three.js can only dispose the backend after its initialization has succeeded.
+        // GPU disposal also releases the clustered lighting nodes it owns.
         void this.gpuReady
             ?.then(
                 () => this.gpu.dispose(),

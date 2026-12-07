@@ -10,7 +10,6 @@ import {
     Mesh,
     MeshStandardMaterial,
     OctahedronGeometry,
-    PointLight,
 } from 'three'
 
 import { type TorchActor } from './TorchActor'
@@ -44,19 +43,16 @@ export class TorchRenderer extends ActorRenderer<TorchActor> {
         flame.position.y = FLAME_HEIGHT
         model.add(post, flame)
 
-        const light = new PointLight(FLAME_COLOR, 0.6, 6 * tileSize)
-        light.position.y = FLAME_HEIGHT * tileSize
-        group.add(model, light)
+        group.add(model)
+        this.addLocalLight(group, {
+            color: FLAME_COLOR,
+            intensity: 3.5,
+            range: 18,
+            position: [0, FLAME_HEIGHT, 0],
+            nightOnly: false,
+        })
 
         return { group, interactionShape }
-    }
-
-    protected onRemoveActor(actor: TorchActor) {
-        this.actorGroupMap
-            .get(actor)
-            ?.children.find((child) => child instanceof PointLight)
-            ?.dispose()
-        super.onRemoveActor(actor)
     }
 
     public destroy() {
