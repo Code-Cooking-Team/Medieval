@@ -60,7 +60,7 @@ export const { config, resetConfig, saveConfig } = createConfig({
         bokehEnable: true,
         bokehAutofocus: booleanCheckbox(true),
         bokehAperture: 0.0005,
-        bokehMaxBlur: 0.003,
+        bokehMaxBlur: 0.0026,
     },
 
     walkableRenderer: {

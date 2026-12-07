@@ -19,6 +19,7 @@ import {
     uniform,
     uv,
     vec2,
+    vec3,
     vec4,
 } from 'three/tsl'
 import {
@@ -33,6 +34,8 @@ const BOKEH_RINGS = [
     [0.4, 12, 0],
     [0.24, 8, Math.PI / 8],
 ] as const
+const SILHOUETTE_RADIUS = 0.2
+const SILHOUETTE_TAPS = 8
 
 export class GamePostProcessing {
     private readonly pipeline: PostProcessing
@@ -128,19 +131,19 @@ export class GamePostProcessing {
         return Fn(() => {
             const center = uv()
             const distance = distanceAt(center).toVar()
-            const blur = distance
-                .sub(this.focus)
-                .abs()
-                .mul(this.aperture)
-                .min(this.maxBlur)
-            const radius = showcase
-                ? mix(
-                      blur.mul(0.12),
-                      blur.max(this.maxBlur.mul(0.4)).mul(0.8),
-                      smoothstep(0.12, 0.52, center.sub(0.5).length()),
-                  )
-                : blur
-            const step = vec2(1, screenSize.x.div(screenSize.y)).mul(radius).toVar()
+            const rim = smoothstep(0.12, 0.52, center.sub(0.5).length())
+            const blurAt = (depth: Node<'float'>) => {
+                const blur = depth
+                    .sub(this.focus)
+                    .abs()
+                    .mul(this.aperture)
+                    .min(this.maxBlur)
+                return showcase
+                    ? mix(blur.mul(0.12), blur.max(this.maxBlur.mul(0.35)).mul(0.8), rim)
+                    : blur
+            }
+            const aspect = vec2(1, screenSize.x.div(screenSize.y))
+            const step = aspect.mul(blurAt(distance)).toVar()
             const sum = input.sample(center).rgb.toVar()
             const totalWeight = float(1).toVar()
             const tolerance = distance.mul(0.025).max(0.015).toVar()
@@ -163,7 +166,40 @@ export class GamePostProcessing {
                     totalWeight.addAssign(weight)
                 }
             }
-            return vec4(sum.div(totalWeight), 1)
+
+            // Let an unfocused foreground cover nearby pixels across a depth edge.
+            const edgeRadius = this.maxBlur.mul(SILHOUETTE_RADIUS).toVar()
+            const inverseEdgeRadius = edgeRadius.max(0.000001).reciprocal().toVar()
+            const edgeStep = aspect.mul(edgeRadius).toVar()
+            const edgeColor = vec3(0).toVar()
+            const edgeCoverage = float(0).toVar()
+            for (let tap = 0; tap < SILHOUETTE_TAPS; tap++) {
+                const angle = ((tap + 0.5) * 2 * Math.PI) / SILHOUETTE_TAPS
+                const direction = vec2(Math.cos(angle), Math.sin(angle))
+                const sampleUV = center.add(direction.mul(edgeStep))
+                const sampleDistance = distanceAt(sampleUV).toVar()
+                const foregroundBlur = blurAt(distance.min(sampleDistance)).mul(0.4)
+                const separation = smoothstep(
+                    tolerance,
+                    tolerance.mul(2),
+                    sampleDistance.sub(distance).abs(),
+                )
+                const coverage = smoothstep(
+                    0.35,
+                    1,
+                    foregroundBlur.mul(inverseEdgeRadius),
+                )
+                    .mul(separation)
+                    .toVar()
+                edgeColor.addAssign(input.sample(sampleUV).rgb.mul(coverage))
+                edgeCoverage.addAssign(coverage)
+            }
+            const blurred = sum.div(totalWeight)
+            const originalCoverage = edgeCoverage.div(SILHOUETTE_TAPS).oneMinus()
+            return vec4(
+                blurred.mul(originalCoverage).add(edgeColor.div(SILHOUETTE_TAPS)),
+                1,
+            )
         })()
     }
 

@@ -37,7 +37,7 @@ import { type ClockInfo } from './types'
 
 const stats = new Stats()
 const SHOWCASE_BOKEH_APERTURE = 0.0025
-const SHOWCASE_BOKEH_MAX_BLUR = 0.012
+const SHOWCASE_BOKEH_MAX_BLUR = 0.011
 const AUTOFOCUS_INTERVAL = 0.075
 const AUTOFOCUS_DAMPING = 24
 
