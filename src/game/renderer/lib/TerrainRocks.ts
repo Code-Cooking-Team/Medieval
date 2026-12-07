@@ -22,7 +22,7 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { type MeshStandardNodeMaterial } from 'three/webgpu'
 
-import { createCliffGeometry } from './createCliffGeometry'
+import { createCliffGeometries } from './createCliffGeometry'
 import { createCliffShelfGeometry } from './createCliffShelfGeometry'
 
 // Each tier specifies its center, height range and width at either end.
@@ -80,7 +80,8 @@ const INITIAL_ROCK_CAPACITY = 128
 
 export class TerrainRocks {
     public readonly group = new Group()
-    private readonly cliffs: Mesh<BufferGeometry, MeshStandardNodeMaterial>
+    private readonly cliffDecorations: Mesh<BufferGeometry, MeshStandardNodeMaterial>
+    private readonly cliffOverhangs: Mesh<BufferGeometry, MeshStandardNodeMaterial>
     private readonly shelves: Mesh<BufferGeometry, MeshStandardNodeMaterial>
     private shelfRevision: number
     private readonly batch: BatchedMesh
@@ -93,16 +94,20 @@ export class TerrainRocks {
         private readonly tileSize: number,
         groundMaterial: MeshStandardNodeMaterial,
     ) {
-        this.cliffs = new Mesh(createCliffGeometry(world, tileSize), groundMaterial)
-        this.cliffs.castShadow = true
-        this.cliffs.receiveShadow = true
-        this.cliffs.raycast = () => {}
+        const { decorations, overhangs } = createCliffGeometries(world, tileSize)
+        this.cliffDecorations = new Mesh(decorations, groundMaterial)
+        this.cliffDecorations.castShadow = false
+        this.cliffDecorations.receiveShadow = true
+        this.cliffDecorations.raycast = () => {}
+        this.cliffOverhangs = new Mesh(overhangs, groundMaterial)
+        this.cliffOverhangs.castShadow = this.cliffOverhangs.receiveShadow = true
+        this.cliffOverhangs.raycast = () => {}
         this.shelves = new Mesh(createCliffShelfGeometry(world, tileSize), groundMaterial)
         this.shelves.castShadow = this.shelves.receiveShadow = true
         this.shelves.raycast = () => {}
         this.shelves.visible = this.shelves.geometry.hasAttribute('position')
         this.shelfRevision = world.cliffRevision
-        this.group.add(this.cliffs, this.shelves)
+        this.group.add(this.cliffDecorations, this.cliffOverhangs, this.shelves)
         const [width, height] = world.getSize()
         const geometries = rockProfiles.map((_, variant) =>
             rockGeometry(variant, width, height),
@@ -236,7 +241,8 @@ export class TerrainRocks {
 
     public dispose() {
         this.batch.dispose()
-        this.cliffs.geometry.dispose()
+        this.cliffDecorations.geometry.dispose()
+        this.cliffOverhangs.geometry.dispose()
         this.shelves.geometry.dispose()
     }
 }
