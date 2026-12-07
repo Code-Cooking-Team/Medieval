@@ -1,3 +1,5 @@
+import { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
+import { TimberGateActor } from '+game/actors/buildings/timberGate/TimberGateActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
 import type { Actor } from '+game/core/Actor'
 import { Game } from '+game/Game'
@@ -12,6 +14,32 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { SelectedList } from './SelectedList'
+
+it('keeps a single portrait canvas when switching from a gate to another building', async () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const player = new HumanPlayer()
+    const game = new Game(new World([[new Tile()]]), [player])
+    const gate = new TimberGateActor(game, player)
+    const hut = new HunterHutActor(game, player)
+    const attachPortrait = mock(() => () => {})
+    const renderer = { attachPortrait } as unknown as Renderer
+
+    try {
+        player.selectActors([gate])
+        await act(async () =>
+            root.render(<SelectedList humanPlayer={player} renderer={renderer} />),
+        )
+        const canvas = host.querySelector('canvas')
+        expect(canvas).not.toBeNull()
+        await act(async () => player.selectActors([hut]))
+        expect(host.textContent).toContain('HunterHut')
+        expect(host.querySelector('canvas')).toBe(canvas)
+        expect(attachPortrait).toHaveBeenCalledTimes(1)
+    } finally {
+        await act(async () => root.unmount())
+    }
+})
 
 it('removes the portrait when switching from one actor to multiple actors', async () => {
     const host = document.createElement('div')

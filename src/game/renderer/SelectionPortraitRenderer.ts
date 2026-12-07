@@ -36,27 +36,39 @@ export class SelectionPortraitRenderer {
     private copies: Object3D[] = []
     private disposed = false
     private framed = false
-    private human: boolean
-    private aspect: number
+    private actor?: Actor
+    private human = false
+    private aspect = 1
     private bounds = new Box3()
     private bodyBounds = new Box3()
     private size = new Vector3()
 
-    constructor(canvas: HTMLCanvasElement, actor: Actor) {
-        this.human = isHumanActor(actor)
-        const { width, height } = selectionPortraitSize(this.human)
-        this.aspect = width / height
+    constructor(canvas: HTMLCanvasElement) {
         this.renderer = new WebGPURenderer({ canvas, alpha: true, antialias: true })
-        this.initialization = this.initialize(width, height)
+        this.initialization = this.initialize()
         void this.initialization.catch((error: unknown) => {
             if (!this.disposed)
                 console.error('Unable to initialize the selection portrait', error)
         })
         this.scene.add(this.root, this.sun, this.sun.target, this.ambient)
+    }
+
+    private selectActor(actor: Actor) {
+        this.releaseModel()
+        const human = isHumanActor(actor)
+        if (!this.actor || this.human !== human) {
+            const { width, height } = selectionPortraitSize(human)
+            this.human = human
+            this.aspect = width / height
+            this.renderer.setSize(width, height, false)
+        }
+        this.actor = actor
+        this.framed = false
+
         if (isBuildingActor(actor)) {
             const { model, promise } = actor.blueprint.getPlaceholder(actor.seed)
             void promise.then(() => {
-                if (this.disposed || this.model) return
+                if (this.disposed || this.actor !== actor || this.model) return
                 model.traverse((node) => {
                     if (node instanceof LOD) node.autoUpdate = false
                 })
@@ -66,17 +78,17 @@ export class SelectionPortraitRenderer {
         }
     }
 
-    private async initialize(width: number, height: number) {
+    private async initialize() {
         await this.renderer.init()
         if (this.disposed) return
         this.renderer.setClearColor(0, 0)
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-        this.renderer.setSize(width, height, false)
         // Carry the scene's transparent background through the canvas color transform.
         this.pipeline = new RenderPipeline(this.renderer, this.scenePass)
     }
 
     public render(
+        actor: Actor,
         source: Object3D | undefined,
         main: Pick<
             WebGPURenderer,
@@ -87,6 +99,9 @@ export class SelectionPortraitRenderer {
         ambient: AmbientLight,
     ) {
         if (this.disposed || !this.pipeline) return
+        const changedActor = this.actor !== actor
+        if (changedActor) this.selectActor(actor)
+
         if (source) {
             const nodes: Object3D[] = []
             source.traverse((node) => nodes.push(node))
@@ -111,8 +126,9 @@ export class SelectionPortraitRenderer {
                     copy.material = node.material
             })
         }
-        if (!this.model) return
-        if (!this.framed) this.frameModel()
+        // Draw a transparent frame if the new actor has no model ready yet.
+        if (!this.model && !changedActor) return
+        if (this.model && !this.framed) this.frameModel()
         this.sun.color.copy(sun.color)
         this.sun.intensity = sun.intensity
         this.sun.position.copy(sun.position).sub(sun.target.position)

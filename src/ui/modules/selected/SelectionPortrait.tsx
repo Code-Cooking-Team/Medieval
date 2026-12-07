@@ -18,8 +18,8 @@ export function SelectionPortrait({
     const canvas = useRef<HTMLCanvasElement>(null)
     const { width, height } = selectionPortraitSize(isHumanActor(actor))
     useLayoutEffect(() => {
-        if (canvas.current) return renderer.attachPortrait(canvas.current, actor)
-    }, [actor, renderer])
+        if (canvas.current) return renderer.attachPortrait(canvas.current)
+    }, [renderer])
     return (
         <canvas
             className="pointer-events-none absolute z-0"

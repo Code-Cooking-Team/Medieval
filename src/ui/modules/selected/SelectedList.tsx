@@ -107,11 +107,7 @@ export const SelectedList = ({ humanPlayer, renderer }: SelectedListProps) => {
                 }}
             >
                 {!showBuildPicker && renderer && (
-                    <SelectionPortrait
-                        key={singleActor.id}
-                        actor={singleActor}
-                        renderer={renderer}
-                    />
+                    <SelectionPortrait actor={singleActor} renderer={renderer} />
                 )}
                 {!showBuildPicker && (
                     <div className="flex min-w-0 flex-1 flex-col items-start gap-1">

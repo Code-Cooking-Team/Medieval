@@ -1,3 +1,4 @@
+import { TimberGateActor } from '+game/actors/buildings/timberGate/TimberGateActor'
 import { type Actor } from '+game/core/Actor'
 
 import { expect, it, spyOn } from 'bun:test'
@@ -9,12 +10,14 @@ import {
     Group,
     Mesh,
     NoToneMapping,
+    type Object3D,
     OrthographicCamera,
     Scene,
     SRGBColorSpace,
     Vector3,
 } from 'three'
-import { WebGPURenderer } from 'three/webgpu'
+import { type pass } from 'three/tsl'
+import { RenderPipeline, WebGPURenderer } from 'three/webgpu'
 
 import { SelectionPortraitRenderer } from './SelectionPortraitRenderer'
 
@@ -73,11 +76,9 @@ it('waits for the GPU before rendering and disposes a portrait cancelled during 
     )
 
     try {
-        const view = new SelectionPortraitRenderer(
-            document.createElement('canvas'),
-            {} as Actor,
-        )
+        const view = new SelectionPortraitRenderer(document.createElement('canvas'))
         view.render(
+            {} as Actor,
             new Mesh(new BoxGeometry()),
             {
                 toneMapping: NoToneMapping,
@@ -98,5 +99,63 @@ it('waits for the GPU before rendering and disposes a portrait cancelled during 
         init.mockRestore()
         render.mockRestore()
         dispose.mockRestore()
+    }
+})
+
+it('clears the previous model before the next portrait is ready', async () => {
+    const pending = Promise.withResolvers<void>()
+    const gate = Object.assign(
+        Object.create(TimberGateActor.prototype) as TimberGateActor,
+        {
+            blueprint: {
+                getPlaceholder: () => ({ model: new Group(), promise: pending.promise }),
+            },
+        },
+    )
+    const nextActor = {} as Actor
+    const gateMesh = new Mesh(new BoxGeometry())
+    const nextMesh = new Mesh(new BoxGeometry())
+    const frames: Object3D[][] = []
+    const init = spyOn(WebGPURenderer.prototype, 'init').mockImplementation(
+        async function (this: WebGPURenderer) {
+            return this
+        },
+    )
+    const render = spyOn(RenderPipeline.prototype, 'render').mockImplementation(function (
+        this: RenderPipeline,
+    ) {
+        const { scene } = this.outputNode as ReturnType<typeof pass>
+        frames.push([...scene.children[0]!.children])
+    })
+    const view = new SelectionPortraitRenderer(document.createElement('canvas'))
+    const renderFrame = (actor: Actor, source?: Object3D) =>
+        view.render(
+            actor,
+            source,
+            {
+                toneMapping: NoToneMapping,
+                toneMappingExposure: 1,
+                outputColorSpace: SRGBColorSpace,
+            },
+            new Scene(),
+            new DirectionalLight(),
+            new AmbientLight(),
+        )
+
+    try {
+        await Promise.resolve()
+        renderFrame(gate, gateMesh)
+        renderFrame(nextActor)
+        pending.resolve()
+        await pending.promise
+        renderFrame(nextActor)
+        renderFrame(nextActor, nextMesh)
+        expect(frames.map((frame) => frame.length)).toEqual([1, 0, 1])
+        expect((frames[0]![0] as Mesh).geometry).toBe(gateMesh.geometry)
+        expect((frames[2]![0] as Mesh).geometry).toBe(nextMesh.geometry)
+    } finally {
+        view.destroy()
+        init.mockRestore()
+        render.mockRestore()
     }
 })

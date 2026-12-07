@@ -184,15 +184,15 @@ export class Renderer {
             : undefined
     }
 
-    private portrait?: { view: SelectionPortraitRenderer; actor: Actor }
+    private portrait?: SelectionPortraitRenderer
 
-    public attachPortrait(canvas: HTMLCanvasElement, actor: Actor) {
+    public attachPortrait(canvas: HTMLCanvasElement) {
         if (this.destroyed) return
-        this.portrait?.view.destroy()
-        const view = new SelectionPortraitRenderer(canvas, actor)
-        this.portrait = { view, actor }
+        this.portrait?.destroy()
+        const view = new SelectionPortraitRenderer(canvas)
+        this.portrait = view
         return () => {
-            if (this.portrait?.view !== view) return
+            if (this.portrait !== view) return
             view.destroy()
             this.portrait = undefined
         }
@@ -213,7 +213,7 @@ export class Renderer {
         }
         this.canvas.remove()
 
-        this.portrait?.view.destroy()
+        this.portrait?.destroy()
         this.portrait = undefined
         this.actorRendererList.forEach((renderer) => renderer.destroy())
         this.ground.destroy()
@@ -405,12 +405,13 @@ export class Renderer {
         this.rtsCamera.render(clockInfo)
         this.basicRendererList.forEach((renderer) => renderer.render(clockInfo))
         this.updateOcclusionDitherTargets()
-        if (this.portrait) {
-            const { view, actor } = this.portrait
+        const [actor] = this.player.selectedActors
+        if (this.portrait && actor && this.player.selectedActors.length === 1) {
             const source = this.actorRendererList
                 .find((renderer) => renderer.actorType === actor.type)
                 ?.getPortraitModel(actor)
-            view.render(
+            this.portrait.render(
+                actor,
                 source,
                 this.gpu,
                 this.scene,
