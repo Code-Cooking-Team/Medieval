@@ -4,6 +4,20 @@ import { BufferGeometry, Float32BufferAttribute } from 'three'
 
 export type Diagonals = 'left' | 'right' | 'both' | 'random'
 
+export function createDiagonalPicker(
+    width: number,
+    height: number,
+    diagonals: Diagonals,
+) {
+    if (diagonals !== 'random')
+        return (_x: number, _y: number) => (diagonals === 'left' ? 'left' : 'right')
+    const random = seededRandom(0)
+    const right = Uint8Array.from({ length: width * height }, () =>
+        Number(random() > 0.5),
+    )
+    return (x: number, y: number) => (right[y * width + x] ? 'right' : 'left')
+}
+
 class DiagonalsPlaneGeometry extends BufferGeometry {
     private parameters: {
         width: number
@@ -64,7 +78,7 @@ class DiagonalsPlaneGeometry extends BufferGeometry {
             }
         }
 
-        const random = seededRandom(0)
+        const pickDiagonal = createDiagonalPicker(gridX, gridY, this.parameters.diagonals)
         for (let iy = 0; iy < gridY; iy++) {
             for (let ix = 0; ix < gridX; ix++) {
                 const a = ix + gridX1 * iy
@@ -72,26 +86,18 @@ class DiagonalsPlaneGeometry extends BufferGeometry {
                 const c = ix + 1 + gridX1 * (iy + 1)
                 const d = ix + 1 + gridX1 * iy
 
-                if (this.parameters.diagonals === 'left') {
-                    indices.push(a, c, d)
-                    indices.push(b, c, a)
-                } else if (this.parameters.diagonals === 'right') {
-                    indices.push(a, b, d)
-                    indices.push(b, c, d)
-                } else if (this.parameters.diagonals === 'both') {
+                if (this.parameters.diagonals === 'both') {
                     indices.push(a, b, c)
                     indices.push(a, b, d)
 
                     indices.push(a, c, d)
                     indices.push(b, c, d)
+                } else if (pickDiagonal(ix, iy) === 'right') {
+                    indices.push(a, b, d)
+                    indices.push(b, c, d)
                 } else {
-                    if (random() > 0.5) {
-                        indices.push(a, b, d)
-                        indices.push(b, c, d)
-                    } else {
-                        indices.push(a, c, d)
-                        indices.push(b, c, a)
-                    }
+                    indices.push(a, c, d)
+                    indices.push(b, c, a)
                 }
             }
         }

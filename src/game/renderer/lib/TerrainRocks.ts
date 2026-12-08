@@ -149,6 +149,14 @@ export class TerrainRocks {
     public update(updateInstances: boolean) {
         if (this.shelfRevision !== this.world.cliffRevision) {
             this.shelfRevision = this.world.cliffRevision
+            const { decorations, overhangs } = createCliffGeometries(
+                this.world,
+                this.tileSize,
+            )
+            this.cliffDecorations.geometry.dispose()
+            this.cliffOverhangs.geometry.dispose()
+            this.cliffDecorations.geometry = decorations
+            this.cliffOverhangs.geometry = overhangs
             this.shelves.geometry.dispose()
             this.shelves.geometry = createCliffShelfGeometry(this.world, this.tileSize)
             this.shelves.visible = this.shelves.geometry.hasAttribute('position')

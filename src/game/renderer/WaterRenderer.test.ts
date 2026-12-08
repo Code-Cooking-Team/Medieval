@@ -1,5 +1,6 @@
 import { config } from '+config'
-import { MeadowTile } from '+game/world/Tile'
+import { TerrainStroke } from '+game/world/TerrainStroke'
+import { MeadowTile, WaterTile } from '+game/world/Tile'
 import type { RiverSample, RiverSection, WaterRegion } from '+game/world/water'
 import { World } from '+game/world/World'
 
@@ -181,5 +182,97 @@ test.each([false, true])(
                 : [[0, 24]],
         )
         renderer.destroy()
+    },
+)
+
+test('updates painted water geometry and masks drained water from the original mesh', async () => {
+    const tiles = Array.from({ length: 8 }, () =>
+        Array.from({ length: 10 }, () => new MeadowTile()),
+    )
+    const region: WaterRegion = { kind: 'lake', tiles: [[3, 5]], elevation: 1 }
+    tiles[2]![7]!.height = 5
+    const world = new World(tiles, [region])
+    const renderer = new WaterRenderer(world)
+    const generatedMesh = renderer.group.children[0]
+    const mask = renderer['terrainWaterMask'].image.data as Uint8Array
+
+    world.setTerrainTile([3, 5], new MeadowTile(), null)
+    world.setTerrainTile([6, 2], Object.assign(new WaterTile(), { height: 1.5 }), 2)
+    await Promise.resolve()
+
+    expect(mask[5 * 10 + 3]).toBe(0)
+    expect(mask[2 * 10 + 6]).toBe(0)
+    expect(mask[5 * 10 + 4]).toBe(255)
+    expect(renderer.group.children[0]).toBe(generatedMesh)
+    const painted = renderer.group.children[1] as Mesh
+    expect(painted.geometry.getAttribute('position').count).toBeGreaterThan(4)
+    expect(painted.geometry.getAttribute('position').getY(0)).toBeCloseTo(
+        2 * config.renderer.tileSize,
+    )
+
+    const eastShore = (mesh: Mesh) => {
+        const attribute = mesh.geometry.getAttribute('position')
+        const scale = config.renderer.tileSize
+        const points = Array.from({ length: attribute.count }, (_, i) => ({
+            x: attribute.getX(i) / scale,
+            y: attribute.getZ(i) / scale,
+        }))
+        return Math.max(
+            ...points.filter(({ y }) => Math.abs(y - 2) < 0.001).map(({ x }) => x),
+        )
+    }
+    const steepShore = eastShore(painted)
+    expect(steepShore).toBeCloseTo(6 + 0.5 / 3.5)
+    world.setTile([7, 2], Object.assign(new MeadowTile(), { height: 2.2 }))
+    await Promise.resolve()
+    expect(eastShore(renderer.group.children[1] as Mesh)).toBeGreaterThan(steepShore)
+
+    world.setTerrainTile([6, 2], new MeadowTile(), null)
+    await Promise.resolve()
+    expect(renderer.group.children).toEqual([generatedMesh!])
+    renderer.destroy()
+})
+
+test.each([true, false])(
+    'connects water with falls only when the levels differ (%s)',
+    async (drop) => {
+        const tiles = Array.from({ length: 10 }, () =>
+            Array.from({ length: 12 }, () =>
+                Object.assign(new MeadowTile(), { height: 1 }),
+            ),
+        )
+        const level = drop ? 3 : 0.7
+        tiles[5]![3] = Object.assign(new WaterTile(), { height: level - 0.5 })
+        const world = new World(tiles, [
+            { kind: 'lake', tiles: [[3, 5]], elevation: level },
+        ])
+        const brush = { tool: 'water', size: 1, strength: 0.4, noise: 0 } as const
+        new TerrainStroke(world, brush, [7, 5]).apply([7, 5])
+        const renderer = new WaterRenderer(world)
+        expect(
+            (renderer.group.children[1] as Mesh).geometry.groups.map(
+                (group) => group.materialIndex,
+            ),
+        ).toEqual([0])
+
+        const connection = new TerrainStroke(world, brush, [3, 5])
+        connection.apply([3, 5])
+        connection.apply([7, 5])
+        await Promise.resolve()
+
+        expect(world.getTerrainWater([5, 5])).toBe(level)
+        expect(world.getTerrainWater([7, 5])).toBe(0.7)
+        const painted = (renderer.group.children[1] as Mesh).geometry
+        expect(painted.groups.map((group) => group.materialIndex)).toEqual(
+            drop ? [0, 1] : [0],
+        )
+        expect(Array.from(painted.getAttribute('falling').array).includes(1)).toBe(drop)
+
+        const restored = new WaterRenderer(World.fromJSON(world.toJSON()))
+        expect((restored.group.children[1] as Mesh).geometry.groups).toEqual(
+            painted.groups,
+        )
+        renderer.destroy()
+        restored.destroy()
     },
 )

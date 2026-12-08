@@ -22,7 +22,10 @@ export class RaycastFinder {
         public renderer: Renderer,
     ) {}
 
-    public findPositionByMouseEvent = (event: MouseEvent): Position | undefined => {
+    public findPositionByMouseEvent = (
+        event: MouseEvent,
+        includePaintedWater = false,
+    ): Position | undefined => {
         const rayCaster = new Raycaster()
         const pointer = new Vector2(
             (event.clientX / window.innerWidth) * 2 - 1,
@@ -31,8 +34,12 @@ export class RaycastFinder {
         this.renderer.rtsCamera.camera.updateMatrixWorld()
         rayCaster.setFromCamera(pointer, this.renderer.rtsCamera.camera)
 
-        const distance = this.renderer.groundDistance(rayCaster)
-        if (distance === undefined) return
+        const ground = this.renderer.groundDistance(rayCaster)
+        const water = includePaintedWater
+            ? this.renderer.paintedWaterDistance(rayCaster)
+            : undefined
+        const distance = Math.min(ground ?? Infinity, water ?? Infinity)
+        if (!Number.isFinite(distance)) return
         const intersectPoint = rayCaster.ray.at(distance, new Vector3())
 
         const [width, height] = this.game.world.getRealSize()

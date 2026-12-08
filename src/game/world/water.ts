@@ -7,6 +7,8 @@ export interface RiverSection {
 }
 
 export type RiverSample = [x: number, y: number, elevation: number, falling?: true]
+// A number supplies a new water surface. Null clears the original surface at the tile.
+export type TerrainWaterEdit = [x: number, y: number, elevation: number | null]
 
 export type WaterRegion =
     | { kind: 'lake'; tiles: Position[]; elevation: number }

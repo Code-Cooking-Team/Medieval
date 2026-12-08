@@ -92,7 +92,7 @@ export class Game {
             previousTick = now
         }, config.core.tickTime)
 
-        this.world.emitter.on('tailUpdate', this.handleTailUpdate)
+        this.world.emitter.on('tailUpdate', this.refreshTerrain)
     }
 
     public stop(): void {
@@ -100,7 +100,7 @@ export class Game {
         clearInterval(this.loop)
         this.loop = undefined
 
-        this.world.emitter.off('tailUpdate', this.handleTailUpdate)
+        this.world.emitter.off('tailUpdate', this.refreshTerrain)
     }
 
     public get timeOfDay() {
@@ -467,6 +467,14 @@ export class Game {
         return spots.filter(({ position }) => !occupied.has(position.join(',')))
     }
 
+    public getOccupiedBuildingTiles() {
+        return this.actors.filter(isBuildingActor).flatMap((actor) =>
+            this.buildingTiles(actor.blueprint, actor.position, actor.rotation)
+                .filter(([, TileClass]) => occupiesBuildingSpace(TileClass))
+                .map(([position]) => position),
+        )
+    }
+
     private placeBuilding(actor: BuildingActor) {
         const footprint = this.buildingTiles(
             actor.blueprint,
@@ -547,7 +555,6 @@ export class Game {
     }
 
     private isNearWater([x, y]: Position) {
-        if (!this.world.waterRegions.length) return false
         for (let dy = -SHORE_OVERLAP; dy <= SHORE_OVERLAP; dy++) {
             for (let dx = -SHORE_OVERLAP; dx <= SHORE_OVERLAP; dx++) {
                 if (this.world.hasTile([x + dx, y + dy])?.type === TileType.Water)
@@ -725,7 +732,7 @@ export class Game {
         }
     }
 
-    private handleTailUpdate = () => {
+    public refreshTerrain = () => {
         this.pf.update()
         this.actors.forEach((actor) => this.registerBuildingSurfaces(actor))
         this.resolveUnsupportedUnits()

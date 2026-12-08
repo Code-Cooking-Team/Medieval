@@ -237,6 +237,10 @@ export class Renderer {
         return this.ground?.groundDistance(raycaster)
     }
 
+    public paintedWaterDistance(raycaster: Raycaster) {
+        return this.water?.paintedDistance(raycaster)
+    }
+
     public pickStandingSurfaceMarker(raycaster: Raycaster) {
         return this.standingSurfaceRenderer?.pick(raycaster)
     }

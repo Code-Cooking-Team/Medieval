@@ -4,7 +4,16 @@ import { expandWaterFootprint, isWaterfall, SHORE_OVERLAP } from '+game/world/wa
 import type { RiverSection, WaterRegion } from '+game/world/water'
 import type { World } from '+game/world/World'
 
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh } from 'three'
+import {
+    BufferGeometry,
+    Color,
+    DataTexture,
+    DoubleSide,
+    Float32BufferAttribute,
+    Mesh,
+    type Raycaster,
+    RedFormat,
+} from 'three'
 import {
     attribute,
     cameraPosition,
@@ -19,12 +28,19 @@ import {
     reflect,
     sin,
     smoothstep,
+    texture,
     uniform,
+    vec2,
     vec3,
 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { BasicRenderer } from './lib/BasicRenderer'
+import {
+    createTerrainWaterSurface,
+    type TerrainWaterSurface,
+} from './lib/createTerrainWaterSurface'
+import { createDiagonalPicker } from './lib/DiagonalsPlaneGeometry'
 
 const RIVER_VERTEX_SPACING = 0.8
 const MAX_WAVE_HEIGHT = 0.22
@@ -42,6 +58,10 @@ export interface WaterSkyColors {
 
 export class WaterRenderer extends BasicRenderer {
     private readonly geometries: BufferGeometry[] = []
+    private readonly terrainWaterMask: DataTexture
+    private readonly unsubscribeTileUpdate: () => void
+    private terrainWaterRevision = -1
+    private paintedWater?: Mesh
     private readonly elapsedTime = uniform(0)
     private readonly skyZenith = uniform(new Color(DEFAULT_SKY_ZENITH))
     private readonly skyHorizon = uniform(new Color(DEFAULT_SKY_HORIZON))
@@ -63,9 +83,14 @@ export class WaterRenderer extends BasicRenderer {
     ) {
         super()
         const scale = config.renderer.tileSize
+        const size = world.getSize()
+        const [width, height] = size
+        const mask = new Uint8Array(width * height)
+        this.terrainWaterMask = new DataTexture(mask, width, height, RedFormat)
         const time = this.elapsedTime
         const falling = attribute('falling', 'float')
         const foamSpread = attribute('foam', 'float')
+        const shore = attribute('shore', 'float')
         this.material.positionNode = Fn(() => {
             const { x, y, z } = positionGeometry.div(scale).toVar()
             // Crossing ripples use map coordinates, including across ribbon joins.
@@ -86,7 +111,10 @@ export class WaterRenderer extends BasicRenderer {
             const rippleDiagonal = sin(
                 x.mul(1.55).sub(z.mul(1.7)).add(time.mul(1.4)),
             ).mul(0.031)
-            const wave = rippleX.add(rippleZ).add(rippleDiagonal)
+            const wave = rippleX
+                .add(rippleZ)
+                .add(rippleDiagonal)
+                .mul(shore.mul(-0.85).add(1))
             const churnWeight = falling.max(foamSpread.mul(0.35))
             const fallWarp = sin(y.mul(1.45).add(time.mul(8.5)).add(x.mul(0.8)))
                 .mul(sin(y.mul(0.72).add(time.mul(6.2)).add(z.mul(1.1))))
@@ -143,13 +171,75 @@ export class WaterRenderer extends BasicRenderer {
         this.material.colorNode = mix(waterTint, color(WATERFALL_FOAM_COLOR), foam)
         this.material.metalnessNode = mix(mix(0.45, 0.72, fresnel), 0.06, foam)
         this.material.roughnessNode = mix(mix(0.08, 0.02, fresnel), 0.55, foam)
-        this.material.opacityNode = mix(mix(0.62, 0.86, fresnel), 0.84, foam)
+        const cellUV = waterCoords.xz.div(vec2(width, height))
+        const waterVisibility = texture(this.terrainWaterMask, cellUV).r.max(
+            attribute('painted', 'float'),
+        )
+        this.material.opacityNode = mix(mix(0.62, 0.86, fresnel), 0.84, foam).mul(
+            waterVisibility,
+        )
 
-        const size = world.getSize()
         for (const region of world.waterRegions) {
             const geometry = createSurface(region, size, scale)
             this.geometries.push(geometry)
             this.group.add(new Mesh(geometry, this.materials))
+        }
+
+        const changedTiles = new Set<number>()
+        const untrackTiles = world.trackTileChanges(changedTiles)
+        const touchesEditedWater = (index: number) => {
+            const x = index % width
+            const y = Math.floor(index / width)
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    if (world.getTerrainWater([x + dx, y + dy]) !== undefined) return true
+                }
+            }
+            return false
+        }
+        let pickDiagonal: ReturnType<typeof createDiagonalPicker> | undefined
+        const updatePaintedWater = () => {
+            let rebuild = this.terrainWaterRevision !== world.terrainWaterRevision
+            if (!rebuild && world.hasTerrainWaterEdits) {
+                for (const index of changedTiles) {
+                    if (!touchesEditedWater(index)) continue
+                    rebuild = true
+                    break
+                }
+            }
+            changedTiles.clear()
+            if (!rebuild) return
+            this.terrainWaterRevision = world.terrainWaterRevision
+            mask.fill(255)
+            if (this.paintedWater) {
+                this.paintedWater.removeFromParent()
+                this.paintedWater.geometry.dispose()
+                this.paintedWater = undefined
+            }
+            if (world.hasTerrainWaterEdits) {
+                pickDiagonal ??= createDiagonalPicker(
+                    width - 1,
+                    height - 1,
+                    config.renderer.diagonals,
+                )
+                const surface = createTerrainWaterSurface(world, mask, pickDiagonal)
+                if (surface.vertices.length) {
+                    const geometry = createSurface(
+                        { kind: 'painted', surface },
+                        size,
+                        scale,
+                    )
+                    this.paintedWater = new Mesh(geometry, this.materials)
+                    this.group.add(this.paintedWater)
+                }
+            }
+            this.terrainWaterMask.needsUpdate = true
+        }
+        updatePaintedWater()
+        const unsubscribe = world.emitter.on('tailUpdate', updatePaintedWater)
+        this.unsubscribeTileUpdate = () => {
+            unsubscribe()
+            untrackTiles()
         }
     }
 
@@ -161,23 +251,39 @@ export class WaterRenderer extends BasicRenderer {
         }
     }
 
+    public paintedDistance(raycaster: Raycaster) {
+        if (!this.paintedWater) return
+        this.paintedWater.updateWorldMatrix(true, false)
+        return raycaster.intersectObject(this.paintedWater, false)[0]?.distance
+    }
+
     public destroy() {
+        this.unsubscribeTileUpdate()
+        this.paintedWater?.geometry.dispose()
+        this.terrainWaterMask.dispose()
         for (const geometry of this.geometries) geometry.dispose()
         this.material.dispose()
     }
 }
 
 function createSurface(
-    region: WaterRegion,
+    region: WaterRegion | { kind: 'painted'; surface: TerrainWaterSurface },
     [width, height]: [number, number],
     scale: number,
 ) {
     const geometry = new BufferGeometry()
-    const vertices: number[] = []
-    const indices: number[] = []
-    const fallingVertices: number[] = []
+    const painted = region.kind === 'painted' ? region.surface : undefined
+    const vertices: number[] = painted?.vertices ?? []
+    const indices: number[] = painted?.indices ?? []
+    const fallingVertices: number[] = painted?.fallingVertices ?? []
 
-    if (region.kind === 'river') {
+    if (region.kind === 'painted') {
+        if (indices.length) geometry.addGroup(0, indices.length, 0)
+        if (region.surface.falls.length) {
+            geometry.addGroup(indices.length, region.surface.falls.length, 1)
+            for (const index of region.surface.falls) indices.push(index)
+        }
+    } else if (region.kind === 'river') {
         const widest = Math.max(
             0,
             ...[region.sections, ...(region.tributaries ?? [])].flatMap((sections) =>
@@ -309,16 +415,23 @@ function createSurface(
         }
     } else {
         const corners = new Map<string, number>()
-        const corner = (x: number, z: number) => {
+        const corner = (x: number, z: number, elevation: number) => {
             x = Math.max(0, Math.min(width - 1, x))
             z = Math.max(0, Math.min(height - 1, z))
-            const key = x + ',' + z
+            const key = x + ',' + z + ',' + elevation
             const existing = corners.get(key)
             if (existing !== undefined) return existing
             const index = vertices.length / 3
-            vertices.push(x, region.elevation, z)
+            vertices.push(x, elevation, z)
             corners.set(key, index)
             return index
+        }
+        const addCell = (x: number, z: number, elevation: number) => {
+            const a = corner(x - 0.5, z - 0.5, elevation)
+            const b = corner(x - 0.5, z + 0.5, elevation)
+            const c = corner(x + 0.5, z - 0.5, elevation)
+            const d = corner(x + 0.5, z + 0.5, elevation)
+            indices.push(a, b, c, c, b, d)
         }
         for (const cell of expandWaterFootprint(
             region.tiles,
@@ -326,13 +439,7 @@ function createSurface(
             height,
             SHORE_OVERLAP,
         )) {
-            const x = cell % width
-            const z = Math.floor(cell / width)
-            const a = corner(x - 0.5, z - 0.5)
-            const b = corner(x - 0.5, z + 0.5)
-            const c = corner(x + 0.5, z - 0.5)
-            const d = corner(x + 0.5, z + 0.5)
-            indices.push(a, b, c, c, b, d)
+            addCell(cell % width, Math.floor(cell / width), region.elevation)
         }
         geometry.addGroup(0, indices.length, 0)
     }
@@ -345,6 +452,16 @@ function createSurface(
         ),
     )
     const vertexCount = vertices.length / 3
+    const vertexPainted = new Float32Array(vertexCount)
+    if (painted) vertexPainted.fill(1)
+    const vertexShore = new Float32Array(vertexCount)
+    if (painted) {
+        for (let i = 0; i < painted.shoreVertices.length; i++) {
+            if (painted.shoreVertices[i]) vertexShore[i] = 1
+        }
+    }
+    geometry.setAttribute('painted', new Float32BufferAttribute(vertexPainted, 1))
+    geometry.setAttribute('shore', new Float32BufferAttribute(vertexShore, 1))
     const vertexFalling = new Float32BufferAttribute(vertexCount, 1)
     const foamValues = new Float32Array(vertexCount)
     for (let vertex = 0; vertex < fallingVertices.length; vertex++) {

@@ -1,17 +1,22 @@
 import { type Game } from '+game/Game'
 import { type Renderer } from '+game/Renderer'
+import type { TerrainBrush } from '+game/world/TerrainStroke'
 
 import { type HumanPlayer } from '../HumanPlayer'
 import type { ControlHints } from './ControlHints'
 import { BuildInteractions } from './methods/BuildInteractions'
 import { KeyboardInteractions } from './methods/KeyboardInteractions'
 import { SelectInteractions } from './methods/SelectInteractions'
+import { TerrainInteractions } from './methods/TerrainInteractions'
 
 export class InteractionsManager {
     private keyboard: KeyboardInteractions
     private select: SelectInteractions
     private build: BuildInteractions
+    private terrain: TerrainInteractions
+    private terrainBrush?: TerrainBrush
     private menuOpen = false
+    private destroyed = false
 
     constructor(
         public game: Game,
@@ -22,6 +27,7 @@ export class InteractionsManager {
         this.keyboard = new KeyboardInteractions(game, renderer, player)
         this.select = new SelectInteractions(game, renderer, player, onHintsChanged)
         this.build = new BuildInteractions(game, renderer, player)
+        this.terrain = new TerrainInteractions(game, renderer)
         this.keyboard.menuOpen = this.menuOpen
 
         this.player.emitter.on('selectBuilding', this.updateMode)
@@ -35,9 +41,11 @@ export class InteractionsManager {
     }
 
     public destroy() {
+        this.destroyed = true
         this.keyboard.disable()
         this.build.disable()
         this.select.disable()
+        this.terrain.destroy()
         this.onHintsChanged?.()
 
         this.player.emitter.off('selectBuilding', this.updateMode)
@@ -46,8 +54,10 @@ export class InteractionsManager {
     }
 
     private updateMode = () => {
+        if (this.destroyed) return
         this.keyboard.menuOpen = this.menuOpen
-        if (this.menuOpen) {
+        this.terrain.setBrush(this.menuOpen ? undefined : this.terrainBrush)
+        if (this.menuOpen || this.terrainBrush) {
             this.build.disable()
             this.select.disable()
             this.onHintsChanged?.()
@@ -70,6 +80,11 @@ export class InteractionsManager {
     public setMenuOpen(isOpen: boolean) {
         this.menuOpen = isOpen
         this.keyboard.menuOpen = isOpen
+        this.updateMode()
+    }
+
+    public setTerrainBrush(brush?: TerrainBrush) {
+        this.terrainBrush = brush
         this.updateMode()
     }
 }

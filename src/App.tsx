@@ -21,6 +21,7 @@ import { GameClock } from '+ui/modules/config/GameClock'
 import { ControlHintBar } from '+ui/modules/selected/ControlHintBar'
 import { SelectedList } from '+ui/modules/selected/SelectedList'
 import { SpawnList } from '+ui/modules/spawn/SpawnList'
+import { TerrainEditor } from '+ui/modules/terrain/TerrainEditor'
 import { TerrainSeed } from '+ui/modules/terrain/TerrainSeed'
 
 import {
@@ -325,6 +326,13 @@ function App() {
                                         <ConfigForm game={game} />
                                     </Tab>
                                     <Tab label="Terrain" icon={Mountain}>
+                                        <TerrainEditor
+                                            interactions={
+                                                renderer?.game === game
+                                                    ? interactionsRef.current
+                                                    : undefined
+                                            }
+                                        />
                                         <TerrainSeed
                                             key={game.world.seed}
                                             seed={game.world.seed}

@@ -2,13 +2,15 @@ import { config } from '+config'
 import { Emitter } from '+lib/Emitter'
 
 import { type Position } from '../types'
+import { createOriginalWaterLevels } from './originalWaterLevels'
 import { getTileByJSON, type Tile } from './Tile'
 import { type TileGrid, type TileJSON, TileType } from './types'
-import { type WaterRegion } from './water'
+import { type TerrainWaterEdit, type WaterRegion } from './water'
 
 export interface WordJSON {
     tiles: TileJSON[][]
     waterRegions?: WaterRegion[]
+    terrainWater?: TerrainWaterEdit[]
     seed?: number
 }
 
@@ -20,10 +22,13 @@ export class World {
     public tileRevision = 0
     public cliffRevision = 0
     public rockRevision = 0
+    public terrainWaterRevision = 0
     public emitter = new Emitter<{ tailUpdate: undefined }>('Word')
     private readonly cliffRegionRevisions = new Map<string, number>()
     private tileBatchDepth = 0
     private readonly tileChangeTrackers = new Set<Set<number>>()
+    private readonly terrainWater = new Map<number, number | null>()
+    private originalWaterLevels?: ReadonlyMap<number, number>
 
     public get batchingTiles() {
         return this.tileBatchDepth > 0
@@ -38,7 +43,45 @@ export class World {
         public tiles: TileGrid,
         public readonly waterRegions = legacyWaterRegions(tiles),
         public readonly seed?: number,
-    ) {}
+        terrainWater: TerrainWaterEdit[] = [],
+    ) {
+        const width = tiles[0]?.length ?? 0
+        for (const [x, y, elevation] of terrainWater) {
+            this.terrainWater.set(y * width + x, elevation)
+        }
+    }
+
+    public getTerrainWater([x, y]: Position) {
+        const [width, height] = this.getSize()
+        if (x >= 0 && x < width && y >= 0 && y < height)
+            return this.terrainWater.get(y * width + x)
+    }
+
+    public get hasTerrainWaterEdits() {
+        return this.terrainWater.size > 0
+    }
+
+    public getOriginalWaterLevel([x, y]: Position) {
+        this.originalWaterLevels ??= createOriginalWaterLevels(this)
+        return this.originalWaterLevels.get(y * this.getSize()[0] + x)
+    }
+
+    public *terrainWaterEdits(): IterableIterator<TerrainWaterEdit> {
+        const [width] = this.getSize()
+        for (const [index, elevation] of this.terrainWater) {
+            yield [index % width, Math.floor(index / width), elevation]
+        }
+    }
+
+    public setTerrainTile(position: Position, tile: Tile, water?: number | null) {
+        this.batchTileUpdates(() => {
+            this.setTileAt(position, tile)
+            if (water === undefined || water === this.getTerrainWater(position)) return
+            const [x, y] = position
+            this.terrainWater.set(y * this.getSize()[0] + x, water)
+            this.terrainWaterRevision++
+        })
+    }
 
     public hasTile([x, y]: Position) {
         return this.tiles?.[y]?.[x]
@@ -98,13 +141,16 @@ export class World {
         return {
             tiles: this.tiles.map((row) => row.map((tile) => tile.toJSON())),
             waterRegions: this.waterRegions,
+            terrainWater: this.terrainWater.size
+                ? [...this.terrainWaterEdits()]
+                : undefined,
             seed: this.seed,
         }
     }
 
     static fromJSON(json: WordJSON) {
         const tiles = json.tiles.map((row) => row.map(getTileByJSON))
-        return new World(tiles, json.waterRegions, json.seed)
+        return new World(tiles, json.waterRegions, json.seed, json.terrainWater)
     }
 
     private setTileAt([x, y]: Position, tile: Tile) {
