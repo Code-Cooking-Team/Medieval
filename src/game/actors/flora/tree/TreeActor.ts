@@ -37,6 +37,10 @@ export class TreeActor extends Actor {
         }
     }
 
+    public override hitBy(_actor?: Actor) {
+        this.game.emitter.emit('treeDamaged', this)
+    }
+
     public spawnNewTree() {
         const newTreePosition = this.position.map(
             (pos) => randomArrayItem(config.tree.newTreeRange)! + pos,

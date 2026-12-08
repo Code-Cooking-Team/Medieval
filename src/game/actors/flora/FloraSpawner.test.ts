@@ -1,5 +1,3 @@
-import { expect, mock, test } from 'bun:test'
-import * as helpers from '+helpers/random'
 import type { Actor } from '+game/core/Actor'
 import type { Game } from '+game/Game'
 import { NaturePlayer } from '+game/player/NaturePlayer'
@@ -7,15 +5,9 @@ import { ActorType, type Position } from '+game/types'
 import { MeadowTile } from '+game/world/Tile'
 import { World } from '+game/world/World'
 
-import { FloraSpawner } from './FloraSpawner'
+import { expect, test } from 'bun:test'
 
-mock.module('+helpers/random', () => ({
-    ...helpers,
-    seededRandom:
-        () =>
-        (min = 0, max = 1) =>
-            min + (max - min) * 0.1,
-}))
+import { FloraSpawner } from './FloraSpawner'
 
 test('grows a connected clump of bushes near a tree on a fresh map', () => {
     const world = new World(
@@ -34,7 +26,7 @@ test('grows a connected clump of bushes near a tree on a fresh map', () => {
         findActorsByPosition: () => [],
     } as unknown as Game
 
-    new FloraSpawner(game, new NaturePlayer()).bulkSpawnPlants()
+    new FloraSpawner(game, new NaturePlayer(), 3).bulkSpawnPlants()
 
     const bushes = actors.filter((actor) => actor.type === ActorType.Bush)
     expect(bushes).toHaveLength(3)

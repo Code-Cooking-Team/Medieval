@@ -1,5 +1,6 @@
 import { config } from '+config'
 import { TREE_BARK_COLOR } from '+game/const'
+import { type Actor } from '+game/core/Actor'
 import { type Game } from '+game/Game'
 import { applyOcclusionDither } from '+game/renderer/lib/occlusionDither'
 import { ActorType, type ClockInfo, type Renderable } from '+game/types'
@@ -10,9 +11,8 @@ import {
     type BufferGeometry,
     Color,
     CylinderGeometry,
-    DynamicDrawUsage,
+    Euler,
     Group,
-    InstancedMesh,
     LinearSRGBColorSpace,
     Object3D,
     Quaternion,
@@ -23,6 +23,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { type TreeActor } from './TreeActor'
+import { TreeBatch, type TreeSlot } from './TreeBatch'
+import { createTreeWind, swayAngle } from './treeWind'
 
 // The crown props up the fallen trunk.
 const fallenAngle = (80 * Math.PI) / 180
@@ -82,11 +84,30 @@ function createTreeModel(branchCount: number) {
     return model
 }
 
+interface TreeFall {
+    axis: Vector3
+    twist: number
+    time: number
+    swayX: number
+    swayZ: number
+}
+
+interface TreeInstance {
+    tree: TreeActor
+    slots: [TreeBatch, TreeSlot][]
+    rotation: Euler
+    scale: Vector3
+    leanAxis: Vector3
+    phaseX: number
+    phaseZ: number
+    height: number
+    fall?: TreeFall
+}
+
 export class TreeRenderer implements Renderable {
     public actorType: ActorType = ActorType.Tree
 
     // Both meshes share a pivot at the base of the trunk.
-    private models = [0, 1, 2, 3].map(createTreeModel)
     private boughMaterial = applyOcclusionDither(
         new MeshStandardNodeMaterial({
             color: new Color().setHex(TREE_BARK_COLOR, LinearSRGBColorSpace),
@@ -106,144 +127,190 @@ export class TreeRenderer implements Renderable {
 
     public group = new Group()
     private dummy = new Object3D()
-    private falls = new WeakMap<
-        TreeActor,
-        { axis: Vector3; twist: number; fallTime: number }
-    >()
-    private capacity = 0
-    private batches: [InstancedMesh, InstancedMesh, InstancedMesh][] = []
+    private wind = createTreeWind()
+    private batches = [0, 1, 2, 3].map((branchCount) => {
+        const { trunk, crown, detailedCrown, leanAxis } = createTreeModel(branchCount)
+        return {
+            trunk: new TreeBatch(this.group, trunk, this.boughMaterial),
+            crown: new TreeBatch(this.group, crown, this.coronaMaterial),
+            detailedCrown: new TreeBatch(this.group, detailedCrown, this.coronaMaterial),
+            leanAxis,
+        }
+    })
+    private trees = new Map<TreeActor, TreeInstance>()
+    private falling = new Set<TreeInstance>()
+    private terrainDirty = false
+    private unsubscribe: (() => void)[]
 
-    constructor(public game: Game) {}
-
-    private createMesh(geometry: BufferGeometry, material: MeshStandardNodeMaterial) {
-        const mesh = new InstancedMesh(geometry, material, this.capacity)
-        mesh.count = 0
-        mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-        mesh.castShadow = true
-        mesh.receiveShadow = true
-        // This batch spans the map and moves with the wind. Skip per-frame bounds scans.
-        mesh.frustumCulled = false
-        this.group.add(mesh)
-        return mesh
+    constructor(public game: Game) {
+        for (const material of [this.boughMaterial, this.coronaMaterial]) {
+            material.positionNode = this.wind.position
+            material.castShadowPositionNode = this.wind.position
+        }
+        for (const tree of game.findActorsByType(this.actorType)) this.addTree(tree)
+        this.unsubscribe = [
+            game.emitter.on('actorAdded', ({ data }) => this.addTree(data)),
+            game.emitter.on('actorRemoved', ({ data }) => this.removeTree(data)),
+            game.emitter.on('treeDamaged', ({ data }) => this.updateDamage(data)),
+            game.world.emitter.on('tailUpdate', () => {
+                this.terrainDirty = true
+            }),
+        ]
     }
 
-    private releaseMeshes() {
-        for (const mesh of this.batches.flat()) {
-            this.group.remove(mesh)
-            mesh.dispose()
+    private addTree = (actor: Actor) => {
+        if (actor.type !== this.actorType || actor.isDead()) return
+        const tree = actor as TreeActor
+        if (this.trees.has(tree)) return
+
+        // Use separate digits of the saved seed for size and branch count.
+        const seed = Math.floor(tree.seed)
+        const size = treeSizes[seed % treeSizes.length]!
+        const branchCount = Math.floor(seed / treeSizes.length) % this.batches.length
+        const { trunk, crown, detailedCrown, leanAxis } = this.batches[branchCount]!
+        const canopy = size > 1 ? detailedCrown : crown
+        const rnd = seededRandom(tree.seed)
+        const scale = size * config.renderer.tileSize
+        const treeScale = new Vector3(
+            rnd(0.8, 1.5) * scale,
+            rnd(1, 1.5) * scale,
+            rnd(0.8, 1.5) * scale,
+        )
+        const tilt = branchCount === 0 ? 1 / Math.PI : 0
+        const rotation = new Euler(
+            rnd(-0.5, 0.5) * tilt,
+            rnd(-Math.PI, Math.PI),
+            rnd(-0.5, 0.5) * tilt,
+        )
+        const instance: TreeInstance = {
+            tree,
+            slots: [
+                [trunk, trunk.add()],
+                [canopy, canopy.add()],
+            ],
+            rotation,
+            scale: treeScale,
+            leanAxis,
+            phaseX: treeScale.z * rnd(-0.5, 0.5),
+            phaseZ: treeScale.z * rnd(-0.5, 0.5),
+            height: this.game.world.getTile(tree.position).height,
+        }
+        this.trees.set(tree, instance)
+        this.updateDamage(tree)
+        for (const [batch, slot] of instance.slots) {
+            batch.setWind(slot, instance.phaseX, instance.phaseZ, rotation.y)
+        }
+        this.updateGroundPosition(instance)
+        this.writePose(instance)
+    }
+
+    private removeTree = (actor: Actor) => {
+        const tree = actor as TreeActor
+        const instance = this.trees.get(tree)
+        if (!instance) return
+
+        this.falling.delete(instance)
+        this.trees.delete(tree)
+        for (const [batch, slot] of instance.slots) batch.remove(slot)
+    }
+
+    private updateDamage = (tree: TreeActor) => {
+        if (tree.isDead()) {
+            this.removeTree(tree)
+            return
+        }
+        const instance = this.trees.get(tree)
+        if (instance && !instance.fall && tree.maxHp - tree.hp >= fallDamage) {
+            this.falling.add(instance)
         }
     }
 
-    public destroy() {
-        this.releaseMeshes()
-        for (const { trunk, crown, detailedCrown } of this.models) {
-            trunk.dispose()
-            crown.dispose()
-            detailedCrown.dispose()
+    private updateGroundPosition(instance: TreeInstance) {
+        updateObjectPosition(this.dummy, instance.tree.position, instance.height)
+        const { x, y, z } = this.dummy.position
+        for (const [batch, slot] of instance.slots) {
+            batch.setWindPivot(slot, x, y, z, instance.rotation.x)
         }
-        this.boughMaterial.dispose()
-        this.coronaMaterial.dispose()
     }
 
-    public render(clockInfo: ClockInfo) {
-        const time = clockInfo.elapsedTime * 5
-        const treeActors = this.game.findActorsByType(this.actorType) as TreeActor[]
+    public render({ elapsedTime, deltaTime }: ClockInfo) {
+        const time = 1 + elapsedTime * Math.PI
+        const previousEnabled = this.wind.enabled.value
+        this.wind.previousTime.value = this.wind.time.value
+        this.wind.time.value = time
+        this.wind.enabled.value = Number(config.renderer.treeWaving)
+
+        if (this.terrainDirty) {
+            this.terrainDirty = false
+            for (const instance of this.trees.values()) {
+                const { height } = this.game.world.getTile(instance.tree.position)
+                if (height === instance.height) continue
+
+                instance.height = height
+                this.updateGroundPosition(instance)
+                if (!this.falling.has(instance)) this.writePose(instance)
+            }
+        }
+
+        for (const instance of this.falling) {
+            instance.fall ??= this.startFall(instance, previousEnabled)
+            instance.fall.time = Math.min(instance.fall.time + deltaTime, fallDuration)
+            this.writePose(instance)
+            if (instance.fall.time === fallDuration) this.falling.delete(instance)
+        }
+    }
+
+    private startFall(instance: TreeInstance, windStrength: number): TreeFall {
+        const rnd = seededRandom(instance.tree.seed ^ 0x6a09e667)
+        const direction = rnd(0, Math.PI * 2)
+        for (const [batch, slot] of instance.slots) batch.stopWind(slot)
+        // Start from the last standing pose and taper its tilt as the tree falls.
+        const { previousTime } = this.wind
+        return {
+            axis: new Vector3(Math.sin(direction), 0, Math.cos(direction)),
+            twist: rnd(-0.35, 0.35),
+            time: 0,
+            swayX:
+                Math.sin(instance.phaseZ * previousTime.value) * swayAngle * windStrength,
+            swayZ:
+                Math.sin(instance.phaseX * previousTime.value) * swayAngle * windStrength,
+        }
+    }
+
+    private writePose(instance: TreeInstance) {
         const { dummy } = this
+        const { fall, leanAxis, rotation, scale, tree, height } = instance
+        updateObjectPosition(dummy, tree.position, height)
+        dummy.scale.copy(scale)
+        dummy.rotation.copy(rotation)
 
-        if (treeActors.length > this.capacity) {
-            this.releaseMeshes()
-            this.capacity = Math.max(treeActors.length, this.capacity * 2)
-            this.batches = this.models.map(({ trunk, crown, detailedCrown }) => [
-                this.createMesh(trunk, this.boughMaterial),
-                this.createMesh(crown, this.coronaMaterial),
-                this.createMesh(detailedCrown, this.coronaMaterial),
-            ])
-        }
+        const progress = fall ? this.applyFall(fall) : 0
+        if (leanAxis.lengthSq() > 0)
+            dummy.rotateOnAxis(leanAxis, standingLean * (1 - progress))
 
-        for (const [trunk, crown, detailedCrown] of this.batches) {
-            trunk.count = crown.count = detailedCrown.count = 0
-        }
-
-        for (const tree of treeActors) {
-            // Use separate digits of the saved seed for size and branch count.
-            const seed = Math.floor(tree.seed)
-            const size = treeSizes[seed % treeSizes.length]!
-            const branchCount = Math.floor(seed / treeSizes.length) % this.models.length
-            const [trunk, crown, detailedCrown] = this.batches[branchCount]!
-            const rnd = seededRandom(tree.seed)
-            const tile = this.game.world.getTile(tree.position)
-
-            updateObjectPosition(dummy, tree.position, tile.height)
-
-            const scale = size * config.renderer.tileSize
-            dummy.scale.set(
-                rnd(0.8, 1.5) * scale,
-                rnd(1, 1.5) * scale,
-                rnd(0.8, 1.5) * scale,
-            )
-
-            const tilt = branchCount === 0 ? 1 / Math.PI : 0
-            dummy.rotation.set(
-                rnd(-0.5, 0.5) * tilt,
-                rnd(-Math.PI, Math.PI),
-                rnd(-0.5, 0.5) * tilt,
-            )
-
-            if (config.renderer.treeWaving) {
-                const swayAngle = 0.17
-                const phaseX = dummy.scale.z * rnd(-0.5, 0.5)
-                const phaseZ = dummy.scale.z * rnd(-0.5, 0.5)
-                dummy.rotation.z +=
-                    Math.sin(phaseX + time * 0.2 * phaseX * Math.PI) * swayAngle
-
-                dummy.rotation.x +=
-                    Math.sin(phaseZ + time * 0.2 * phaseZ * Math.PI) * swayAngle
-            }
-
-            const falling = tree.maxHp - tree.hp >= fallDamage || tree.hp <= 0
-            const fallProgress = falling ? this.applyFall(tree, clockInfo.deltaTime) : 0
-            if (branchCount > 0) {
-                dummy.rotateOnAxis(
-                    this.models[branchCount]!.leanAxis,
-                    standingLean * (1 - fallProgress),
-                )
-            }
-
-            dummy.updateMatrix()
-            trunk.setMatrixAt(trunk.count++, dummy.matrix)
-            const canopy = size > 1 ? detailedCrown : crown
-            canopy.setMatrixAt(canopy.count++, dummy.matrix)
-        }
-
-        for (const batch of this.batches) {
-            for (const mesh of batch) {
-                if (mesh.count === 0) continue
-                mesh.instanceMatrix.clearUpdateRanges()
-                mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
-                mesh.instanceMatrix.needsUpdate = true
-            }
-        }
+        dummy.updateMatrix()
+        for (const [batch, slot] of instance.slots) batch.setMatrix(slot, dummy.matrix)
     }
 
-    private applyFall(tree: TreeActor, deltaTime: number) {
-        let fall = this.falls.get(tree)
-        if (!fall) {
-            const rnd = seededRandom(tree.seed ^ 0x6a09e667)
-            const direction = rnd(0, Math.PI * 2)
-            fall = {
-                axis: new Vector3(Math.sin(direction), 0, Math.cos(direction)),
-                twist: rnd(-0.35, 0.35),
-                fallTime: 0,
-            }
-            this.falls.set(tree, fall)
-        }
-
-        fall.fallTime = Math.min(fall.fallTime + deltaTime, fallDuration)
-        const progress = (fall.fallTime / fallDuration) ** 2
-        this.dummy.rotation.x *= 1 - progress
-        this.dummy.rotation.z *= 1 - progress
+    private applyFall(fall: TreeFall) {
+        const progress = (fall.time / fallDuration) ** 2
+        this.dummy.rotation.x = (this.dummy.rotation.x + fall.swayX) * (1 - progress)
+        this.dummy.rotation.z = (this.dummy.rotation.z + fall.swayZ) * (1 - progress)
         this.dummy.rotateOnWorldAxis(fall.axis, fallenAngle * progress)
         this.dummy.rotateY(fall.twist * progress)
         return progress
+    }
+
+    public destroy() {
+        for (const off of this.unsubscribe) off()
+        this.trees.clear()
+        this.falling.clear()
+        for (const { trunk, crown, detailedCrown } of this.batches) {
+            trunk.destroy()
+            crown.destroy()
+            detailedCrown.destroy()
+        }
+        this.boughMaterial.dispose()
+        this.coronaMaterial.dispose()
     }
 }

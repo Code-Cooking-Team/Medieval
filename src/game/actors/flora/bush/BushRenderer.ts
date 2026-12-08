@@ -1,11 +1,11 @@
 import { config } from '+config'
+import { type Actor } from '+game/core/Actor'
 import { type Game } from '+game/Game'
 import { ActorType, type Renderable } from '+game/types'
 import { seededRandom } from '+helpers/random'
 import { updateObjectPosition } from '+helpers/three'
 
 import {
-    DynamicDrawUsage,
     Group,
     IcosahedronGeometry,
     InstancedMesh,
@@ -34,16 +34,35 @@ export class BushRenderer implements Renderable {
     private dummy = new Object3D()
     private mesh?: InstancedMesh
     private capacity = 0
+    private bushes: Set<Actor>
+    private dirty = true
+    private unsubscribe: (() => void)[]
 
-    constructor(public game: Game) {}
+    constructor(public game: Game) {
+        this.bushes = new Set(game.findActorsByType(ActorType.Bush))
+        this.unsubscribe = [
+            game.emitter.on('actorAdded', ({ data: actor }) => {
+                if (actor.type !== ActorType.Bush) return
+                this.bushes.add(actor)
+                this.dirty = true
+            }),
+            game.emitter.on('actorRemoved', ({ data: actor }) => {
+                if (this.bushes.delete(actor)) this.dirty = true
+            }),
+            game.world.emitter.on('tailUpdate', () => {
+                this.dirty = true
+            }),
+        ]
+    }
 
     public render() {
-        const bushes = this.game.findActorsByType(ActorType.Bush)
-        if (bushes.length > this.capacity) {
+        if (!this.dirty) return
+        this.dirty = false
+        if (this.bushes.size > this.capacity) {
             this.releaseMesh()
-            this.capacity = Math.max(bushes.length, this.capacity * 2)
+            this.capacity = Math.max(this.bushes.size, this.capacity * 2)
             this.mesh = new InstancedMesh(this.geometry, this.material, this.capacity)
-            this.mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+            // DynamicDrawUsage would upload the buffer on every render.
             this.mesh.castShadow = true
             this.mesh.receiveShadow = true
             this.mesh.frustumCulled = false
@@ -53,7 +72,7 @@ export class BushRenderer implements Renderable {
 
         const { dummy, mesh } = this
         mesh.count = 0
-        for (const bush of bushes) {
+        for (const bush of this.bushes) {
             const tile = this.game.world.getTile(bush.position)
             if (!BushActor.growsOn(tile.type)) continue
 
@@ -79,6 +98,8 @@ export class BushRenderer implements Renderable {
     }
 
     public destroy() {
+        for (const off of this.unsubscribe) off()
+        this.bushes.clear()
         this.releaseMesh()
         this.geometry.dispose()
         this.material.dispose()

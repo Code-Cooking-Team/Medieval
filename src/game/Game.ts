@@ -11,6 +11,7 @@ import type { GuildhallActor } from './actors/buildings/guildhall/GuildhallActor
 import type { HunterHutActor } from './actors/buildings/hunterHut/HunterHutActor'
 import { TimberGateActor } from './actors/buildings/timberGate/TimberGateActor'
 import { BushActor } from './actors/flora/bush/BushActor'
+import type { TreeActor } from './actors/flora/tree/TreeActor'
 import {
     isBuildingActor,
     isGuildhallActor,
@@ -62,6 +63,7 @@ export class Game {
         timeChanged: undefined
         actorAdded: Actor
         actorRemoved: Actor
+        treeDamaged: TreeActor
         equipmentChanged: HumanActor
         woodStockChanged: WoodStorageBuilding
         meatStockChanged: HunterHutActor | GuildhallActor
