@@ -6,6 +6,7 @@ import { getPositionByIndex } from '+helpers/array'
 import { type HorizontalPlaneGeometry } from '+helpers/three'
 
 import {
+    BackSide,
     BufferAttribute,
     Color,
     DoubleSide,
@@ -65,6 +66,9 @@ export class GroundRenderer extends BasicRenderer {
 
         this.groundMaterial = new MeshStandardNodeMaterial({
             side: DoubleSide,
+            // Cull sunlit front faces in the shadow pass so terrain does not
+            // self-shadow into stripes while shady slopes still cast shadows.
+            shadowSide: BackSide,
             metalness: 0.1,
             roughness: 0.9,
             vertexColors: true,
