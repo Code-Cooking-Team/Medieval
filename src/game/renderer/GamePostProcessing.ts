@@ -9,6 +9,7 @@ import {
     color,
     float,
     Fn,
+    If,
     mix,
     mrt,
     pass,
@@ -34,10 +35,13 @@ import {
 } from 'three/webgpu'
 
 // Keep the previous BokehPass's outer radius, with fewer taps for depth-aware sampling.
+const BOKEH_OUTER_RADIUS = 0.4
 const BOKEH_RINGS = [
-    [0.4, 12, 0],
+    [BOKEH_OUTER_RADIUS, 12, 0],
     [0.24, 8, Math.PI / 8],
 ] as const
+const BOKEH_RING_START_PX = 0.25
+const BOKEH_RING_FULL_PX = 0.5
 const SILHOUETTE_RADIUS = 0.2
 const SILHOUETTE_TAPS = 8
 
@@ -151,9 +155,14 @@ export class GamePostProcessing {
     ) {
         const near = reference('near', 'float', camera)
         const far = reference('far', 'float', camera)
+        const baseLevel = float(0)
         // Three.js decodes both depth conventions to negative view Z (-near through -far).
         const distanceAt = (position: Node<'vec2'>) =>
-            perspectiveDepthToViewZ(depth.sample(position).r, near, far).negate()
+            perspectiveDepthToViewZ(
+                depth.sample(position).level(baseLevel).r,
+                near,
+                far,
+            ).negate()
 
         return Fn(() => {
             const center = uv()
@@ -170,29 +179,45 @@ export class GamePostProcessing {
                     : blur
             }
             const aspect = vec2(1, screenSize.x.div(screenSize.y))
-            const step = aspect.mul(blurAt(distance)).toVar()
-            const sum = input.sample(center).rgb.toVar()
-            const totalWeight = float(1).toVar()
+            const blur = blurAt(distance).toVar()
+            const centerColor = input.sample(center).rgb.toVar()
+            const blurred = centerColor.toVar()
             const tolerance = distance.mul(0.025).max(0.015).toVar()
-            for (const [ringRadius, taps, phase] of BOKEH_RINGS) {
-                for (let tap = 0; tap < taps; tap++) {
-                    const angle = phase + (tap * 2 * Math.PI) / taps
-                    const direction = vec2(Math.cos(angle), Math.sin(angle))
-                    const sampleUV = center.add(direction.mul(step).mul(ringRadius))
-                    // The color tap is bilinear. Check its outer half-texel too.
-                    const depthUV = sampleUV.add(direction.mul(0.5).div(screenSize))
-                    const depthDifference = distanceAt(depthUV).sub(distance).abs()
-                    const weight = smoothstep(
-                        tolerance,
-                        tolerance.mul(2),
-                        depthDifference,
-                    )
-                        .oneMinus()
-                        .toVar()
-                    sum.addAssign(input.sample(sampleUV).rgb.mul(weight))
-                    totalWeight.addAssign(weight)
+            // Aspect correction makes both axes use the drawing buffer width.
+            const radiusPx = blur.mul(BOKEH_OUTER_RADIUS).mul(screenSize.x).toVar()
+            If(radiusPx.greaterThan(BOKEH_RING_START_PX), () => {
+                const step = aspect.mul(blur).toVar()
+                const sum = centerColor.toVar()
+                const totalWeight = float(1).toVar()
+                for (const [ringRadius, taps, phase] of BOKEH_RINGS) {
+                    for (let tap = 0; tap < taps; tap++) {
+                        const angle = phase + (tap * 2 * Math.PI) / taps
+                        const direction = vec2(Math.cos(angle), Math.sin(angle))
+                        const sampleUV = center.add(direction.mul(step).mul(ringRadius))
+                        // The color tap is bilinear. Check its outer half-texel too.
+                        const depthUV = sampleUV.add(direction.mul(0.5).div(screenSize))
+                        const depthDifference = distanceAt(depthUV).sub(distance).abs()
+                        const weight = smoothstep(
+                            tolerance,
+                            tolerance.mul(2),
+                            depthDifference,
+                        )
+                            .oneMinus()
+                            .toVar()
+                        // Explicit LOD keeps sampling independent of derivatives in this branch.
+                        sum.addAssign(
+                            input.sample(sampleUV).level(baseLevel).rgb.mul(weight),
+                        )
+                        totalWeight.addAssign(weight)
+                    }
                 }
-            }
+                const ringBlend = smoothstep(
+                    BOKEH_RING_START_PX,
+                    BOKEH_RING_FULL_PX,
+                    radiusPx,
+                )
+                blurred.assign(mix(centerColor, sum.div(totalWeight), ringBlend))
+            })
 
             // Let an unfocused foreground cover nearby pixels across a depth edge.
             const edgeRadius = this.maxBlur.mul(SILHOUETTE_RADIUS).toVar()
@@ -205,7 +230,9 @@ export class GamePostProcessing {
                 const direction = vec2(Math.cos(angle), Math.sin(angle))
                 const sampleUV = center.add(direction.mul(edgeStep))
                 const sampleDistance = distanceAt(sampleUV).toVar()
-                const foregroundBlur = blurAt(distance.min(sampleDistance)).mul(0.4)
+                const foregroundBlur = blurAt(distance.min(sampleDistance)).mul(
+                    BOKEH_OUTER_RADIUS,
+                )
                 const separation = smoothstep(
                     tolerance,
                     tolerance.mul(2),
@@ -221,7 +248,6 @@ export class GamePostProcessing {
                 edgeColor.addAssign(input.sample(sampleUV).rgb.mul(coverage))
                 edgeCoverage.addAssign(coverage)
             }
-            const blurred = sum.div(totalWeight)
             const originalCoverage = edgeCoverage.div(SILHOUETTE_TAPS).oneMinus()
             return vec4(
                 blurred.mul(originalCoverage).add(edgeColor.div(SILHOUETTE_TAPS)),

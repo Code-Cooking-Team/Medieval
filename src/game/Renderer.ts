@@ -375,7 +375,7 @@ export class Renderer {
         const width = window.innerWidth
         const height = window.innerHeight
         const aspect = width / height
-        const pixelRatio = window.devicePixelRatio
+        const pixelRatio = Math.min(window.devicePixelRatio, 2)
 
         this.rtsCamera.camera.aspect = aspect
         this.rtsCamera.camera.updateProjectionMatrix()
