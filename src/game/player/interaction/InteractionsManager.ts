@@ -7,7 +7,10 @@ import type { ControlHints } from './ControlHints'
 import { BuildInteractions } from './methods/BuildInteractions'
 import { KeyboardInteractions } from './methods/KeyboardInteractions'
 import { SelectInteractions } from './methods/SelectInteractions'
-import { TerrainInteractions } from './methods/TerrainInteractions'
+import {
+    type TerrainHeightPicker,
+    TerrainInteractions,
+} from './methods/TerrainInteractions'
 
 export class InteractionsManager {
     private keyboard: KeyboardInteractions
@@ -15,7 +18,7 @@ export class InteractionsManager {
     private build: BuildInteractions
     private terrain: TerrainInteractions
     private terrainBrush?: TerrainBrush
-    private sampleTerrainHeight?: (height: number) => void
+    private terrainHeightPicker?: TerrainHeightPicker
     private menuOpen = false
     private destroyed = false
 
@@ -28,7 +31,7 @@ export class InteractionsManager {
         this.keyboard = new KeyboardInteractions(game, renderer, player)
         this.select = new SelectInteractions(game, renderer, player, onHintsChanged)
         this.build = new BuildInteractions(game, renderer, player)
-        this.terrain = new TerrainInteractions(game, renderer)
+        this.terrain = new TerrainInteractions(game, renderer, onHintsChanged)
         this.keyboard.menuOpen = this.menuOpen
 
         this.player.emitter.on('selectBuilding', this.updateMode)
@@ -59,12 +62,12 @@ export class InteractionsManager {
         this.keyboard.menuOpen = this.menuOpen
         this.terrain.setBrush(
             this.menuOpen ? undefined : this.terrainBrush,
-            this.menuOpen ? undefined : this.sampleTerrainHeight,
+            this.menuOpen ? undefined : this.terrainHeightPicker,
         )
         if (this.menuOpen || this.terrainBrush) {
             this.build.disable()
             this.select.disable()
-            this.onHintsChanged?.()
+            this.onHintsChanged?.(this.terrain.controlHints)
             return
         }
         if (this.player.selectedBuilding || this.player.removingBuildings) {
@@ -87,12 +90,9 @@ export class InteractionsManager {
         this.updateMode()
     }
 
-    public setTerrainBrush(
-        brush?: TerrainBrush,
-        sampleHeight?: (height: number) => void,
-    ) {
+    public setTerrainBrush(brush?: TerrainBrush, heightPicker?: TerrainHeightPicker) {
         this.terrainBrush = brush
-        this.sampleTerrainHeight = sampleHeight
+        this.terrainHeightPicker = heightPicker
         this.updateMode()
     }
 }

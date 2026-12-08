@@ -9,6 +9,7 @@ import {
     Layers,
     type LucideIcon,
     Mountain,
+    Pipette,
     ScanLine,
     Sprout,
     Trees,
@@ -58,7 +59,9 @@ export function TerrainEditor({ interactions }: { interactions?: InteractionsMan
     useEffect(() => {
         interactions?.setTerrainBrush(
             brush,
-            brush.tool === 'flatten' && pickingHeight ? sampleHeight : undefined,
+            brush.tool === 'flatten'
+                ? { armed: pickingHeight, onPick: sampleHeight }
+                : undefined,
         )
     }, [interactions, brush, pickingHeight, sampleHeight])
 
@@ -94,10 +97,6 @@ export function TerrainEditor({ interactions }: { interactions?: InteractionsMan
                 <legend className="mb-1.5 text-sm text-game-gold">Paint</legend>
                 {paintTools.map(toolButton)}
             </fieldset>
-            <p className="m-0 text-xs leading-relaxed text-white/75">
-                Hold <kbd className="text-game-gold">Shift</kbd> to smooth. Hold{' '}
-                <kbd className="text-game-gold">Ctrl</kbd> to swap Raise and Lower.
-            </p>
             {tool === 'water' && (
                 <div className="flex flex-col gap-1 text-sm">
                     <label className="flex items-center gap-2 text-game-gold">
@@ -134,6 +133,7 @@ export function TerrainEditor({ interactions }: { interactions?: InteractionsMan
                     </label>
                     <Button
                         label={pickingHeight ? 'Cancel picking' : 'Pick height'}
+                        icon={<Pipette size={16} aria-hidden="true" />}
                         className="px-2"
                         onClick={() => setPickingHeight(!pickingHeight)}
                     />

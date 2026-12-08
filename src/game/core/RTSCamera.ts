@@ -137,6 +137,8 @@ export class RTSCamera implements Renderable {
         window.document.addEventListener('keydown', this.handleKeyDown)
         window.document.addEventListener('keyup', this.handleKeyUp)
         window.addEventListener('blur', this.clearKeys)
+        if (!this.domElement.hasAttribute('tabindex')) this.domElement.tabIndex = -1
+        this.domElement.addEventListener('pointerdown', this.focusMap, true)
         this.domElement.addEventListener('wheel', this.handleWheel, { passive: false })
         this.domElement.addEventListener('touchstart', this.handleTouch, {
             passive: false,
@@ -156,6 +158,7 @@ export class RTSCamera implements Renderable {
         window.removeEventListener('blur', this.clearKeys)
         window.document.removeEventListener('keydown', this.handleKeyDown)
         window.document.removeEventListener('keyup', this.handleKeyUp)
+        this.domElement.removeEventListener('pointerdown', this.focusMap, true)
         this.domElement.removeEventListener('wheel', this.handleWheel)
         this.domElement.removeEventListener('touchstart', this.handleTouch)
         this.domElement.removeEventListener('touchmove', this.handleTouch)
@@ -298,6 +301,11 @@ export class RTSCamera implements Renderable {
 
     private clearKeys = () => {
         this.keyPressed = {}
+    }
+
+    private focusMap = (event: PointerEvent) => {
+        if (event.isPrimary && document.activeElement !== this.domElement)
+            this.domElement.focus({ preventScroll: true })
     }
 
     private handleKeyDown = (event: KeyboardEvent) => {
