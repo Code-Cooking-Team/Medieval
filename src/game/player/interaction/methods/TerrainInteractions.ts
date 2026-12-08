@@ -16,6 +16,17 @@ import { BufferAttribute, BufferGeometry, Line, LineBasicMaterial } from 'three'
 import { RaycastFinder } from './lib/RaycastFinder'
 
 const RING_POINTS = 64
+type TerrainTool = TerrainBrush['tool']
+
+function toolForPointer(
+    tool: TerrainTool,
+    { shiftKey, ctrlKey }: PointerEvent,
+): TerrainTool {
+    if (shiftKey) return 'smooth'
+    if (ctrlKey && tool === 'raise') return 'lower'
+    if (ctrlKey && tool === 'lower') return 'raise'
+    return tool
+}
 
 export class TerrainInteractions {
     private readonly canvas: HTMLCanvasElement
@@ -28,7 +39,9 @@ export class TerrainInteractions {
         new LineBasicMaterial({ color: 0xffdf8b, depthTest: false, depthWrite: false }),
     )
     private brush?: TerrainBrush
-    private stroke?: TerrainStroke
+    private sampleHeight?: (height: number) => void
+    private stroke?: { tool: TerrainTool; operation: TerrainStroke }
+    private lastStrokePosition?: Position
     private pointer?: number
     private touchStart?: Position
     private lastDragPoint?: Position
@@ -46,11 +59,12 @@ export class TerrainInteractions {
         this.ring.visible = false
     }
 
-    public setBrush(brush?: TerrainBrush) {
-        if (this.brush === brush) return
+    public setBrush(brush?: TerrainBrush, sampleHeight?: (height: number) => void) {
+        if (this.brush === brush && this.sampleHeight === sampleHeight) return
         const wasEnabled = this.brush !== undefined
         this.cancel()
         this.brush = brush
+        this.sampleHeight = sampleHeight
         if (wasEnabled === (brush !== undefined)) return
 
         if (brush) {
@@ -61,6 +75,7 @@ export class TerrainInteractions {
             this.canvas.addEventListener('pointercancel', this.cancel)
             this.canvas.addEventListener('lostpointercapture', this.cancel)
             this.canvas.addEventListener('pointerleave', this.hideRing)
+            this.canvas.addEventListener('contextmenu', this.contextMenu)
             this.canvas.addEventListener('wheel', this.hideRing)
             this.canvas.addEventListener(CAMERA_GESTURE_START, this.cancel)
             window.addEventListener('blur', this.cancel)
@@ -73,6 +88,7 @@ export class TerrainInteractions {
             this.canvas.removeEventListener('pointercancel', this.cancel)
             this.canvas.removeEventListener('lostpointercapture', this.cancel)
             this.canvas.removeEventListener('pointerleave', this.hideRing)
+            this.canvas.removeEventListener('contextmenu', this.contextMenu)
             this.canvas.removeEventListener('wheel', this.hideRing)
             this.canvas.removeEventListener(CAMERA_GESTURE_START, this.cancel)
             window.removeEventListener('blur', this.cancel)
@@ -95,14 +111,22 @@ export class TerrainInteractions {
             this.renderer.rtsCamera.isTouchGesturing
         )
             return
-        const position = this.pick(event)
+        const position = this.pick(event, toolForPointer(this.brush.tool, event))
         if (!position) return
         event.stopImmediatePropagation()
+        if (this.sampleHeight) {
+            this.sampleHeight(this.game.world.getTile(position).height)
+            return
+        }
+        if (event.ctrlKey) event.preventDefault()
         this.canvas.setPointerCapture(event.pointerId)
         this.pointer = event.pointerId
-        this.stroke = new TerrainStroke(this.game.world, this.brush, position)
         if (event.pointerType === 'touch') this.touchStart = position
         else this.update(event, position)
+    }
+
+    private contextMenu = (event: MouseEvent) => {
+        if (event.ctrlKey) event.preventDefault()
     }
 
     private move = (event: PointerEvent) => {
@@ -139,49 +163,66 @@ export class TerrainInteractions {
         this.pointer = undefined
         this.touchStart = undefined
         this.lastDragPoint = undefined
+        this.lastStrokePosition = undefined
         this.stroke = undefined
         if (pointer !== undefined && this.canvas.hasPointerCapture(pointer)) {
             this.canvas.releasePointerCapture(pointer)
         }
     }
 
-    private pick(event: PointerEvent) {
-        const position = this.finder.findPositionByMouseEvent(event, true)
+    private pick(event: PointerEvent, tool: TerrainTool) {
+        const position = this.finder.findPositionByMouseEvent(event, !isSculptBrush(tool))
         return position && this.game.world.hasTile(position) ? position : undefined
     }
 
     private update(event: PointerEvent, position?: Position) {
-        if (this.stroke) {
+        const { brush } = this
+        if (!brush) return
+        const tool = toolForPointer(brush.tool, event)
+        if (this.pointer !== undefined) {
             const { clientX, clientY } = event
             if (this.lastDragPoint?.[0] === clientX && this.lastDragPoint[1] === clientY)
                 return
             this.lastDragPoint = [clientX, clientY]
         }
-        position ??= this.pick(event)
+        position ??= this.pick(event, tool)
         if (!position || this.renderer.rtsCamera.isTouchGesturing) {
-            this.stroke?.breakPath()
+            this.stroke?.operation.breakPath()
+            this.lastStrokePosition = undefined
             this.hideRing()
             return
         }
-        if (this.stroke) {
+        if (this.pointer !== undefined) {
             const { world } = this.game
+            if (this.stroke?.tool !== tool) {
+                this.stroke = {
+                    tool,
+                    operation: new TerrainStroke(
+                        world,
+                        { ...brush, tool },
+                        this.touchStart ?? position,
+                        this.lastStrokePosition,
+                    ),
+                }
+            }
+            const { operation } = this.stroke
             const revision = world.tileRevision
-            const protectedTiles = this.getProtectedTiles()
+            const protectedTiles = this.getProtectedTiles(tool)
             if (this.touchStart) {
-                this.stroke.apply(this.touchStart, protectedTiles)
+                operation.apply(this.touchStart, protectedTiles)
                 this.touchStart = undefined
             }
-            this.stroke.apply(position, protectedTiles)
+            operation.apply(position, protectedTiles)
+            this.lastStrokePosition = position
             if (!this.game.loop && world.tileRevision !== revision)
                 this.game.refreshTerrain()
         }
-        this.showRing(position)
+        this.showRing(position, tool)
     }
 
-    private getProtectedTiles() {
+    private getProtectedTiles(tool: TerrainTool) {
         const [width] = this.game.world.getSize()
         const positions = this.game.getOccupiedBuildingTiles()
-        const tool = this.brush?.tool
         for (const actor of this.game.actors) {
             const [x, y] = actor.position
             if (tool === 'water' || actor instanceof RockActor)
@@ -194,7 +235,7 @@ export class TerrainInteractions {
         this.ring.visible = false
     }
 
-    private showRing([x, y]: Position) {
+    private showRing([x, y]: Position, tool: TerrainTool) {
         if (!this.brush) return
         const { world } = this.game
         const [width, height] = world.getSize()
@@ -204,7 +245,7 @@ export class TerrainInteractions {
         const elevationAt = (position: Position) =>
             Math.max(
                 world.getTile(position).height,
-                world.getTerrainWater(position) ?? -Infinity,
+                world.getPaintedWaterLevel(position) ?? -Infinity,
             )
 
         for (let i = 0; i <= RING_POINTS; i++) {
@@ -234,11 +275,7 @@ export class TerrainInteractions {
         }
         attribute.needsUpdate = true
         this.ring.material.color.setHex(
-            this.brush.tool === 'water'
-                ? 0x9fe0ff
-                : isSculptBrush(this.brush.tool)
-                  ? 0xffdf8b
-                  : 0xe6f4bc,
+            tool === 'water' ? 0x9fe0ff : isSculptBrush(tool) ? 0xffdf8b : 0xe6f4bc,
         )
         this.ring.visible = true
     }

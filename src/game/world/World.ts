@@ -5,7 +5,7 @@ import { type Position } from '../types'
 import { createOriginalWaterLevels } from './originalWaterLevels'
 import { getTileByJSON, type Tile } from './Tile'
 import { type TileGrid, type TileJSON, TileType } from './types'
-import { type TerrainWaterEdit, type WaterRegion } from './water'
+import { MAX_PAINTED_WATER_DEPTH, type TerrainWaterEdit, type WaterRegion } from './water'
 
 export interface WordJSON {
     tiles: TileJSON[][]
@@ -59,6 +59,15 @@ export class World {
 
     public get hasTerrainWaterEdits() {
         return this.terrainWater.size > 0
+    }
+
+    public getPaintedWaterLevel(position: Position) {
+        const level = this.getTerrainWater(position)
+        if (typeof level === 'number')
+            return Math.min(
+                level,
+                this.getTile(position).height + MAX_PAINTED_WATER_DEPTH,
+            )
     }
 
     public getOriginalWaterLevel([x, y]: Position) {

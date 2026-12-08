@@ -178,3 +178,69 @@ test('saves painted water, drained generated water, rocks, and dry paint togethe
     expect(restored.getTile([1, 1]).type).toBe(TileType.Sand)
     expect(restored.getTile([0, 0]).type).toBe(TileType.Forest)
 })
+
+test('a water stroke descends with the terrain and cuts a bed at each level', () => {
+    const world = flatWorld()
+    for (let x = 2; x <= 10; x++) {
+        world.getTile([x, 7]).height = x < 5 ? 12 : x < 8 ? 7 : 2
+    }
+    const stroke = new TerrainStroke(
+        world,
+        { tool: 'water', size: 1, noise: 0, strength: 0.4 },
+        [2, 7],
+    )
+    stroke.apply([2, 7])
+    stroke.apply([10, 7])
+    const levels = [2, 5, 8].map((x) => world.getTerrainWater([x, 7]))
+    expect(levels).toEqual([11.7, 6.7, 1.7])
+    for (const [i, x] of [2, 5, 8].entries()) {
+        const depth = levels[i]! - world.getTile([x, 7]).height
+        expect(depth).toBeGreaterThan(0.5)
+        expect(depth).toBeLessThan(1.5)
+    }
+})
+
+test('fixed-level water crosses shallow terrain and leaves deep drops dry', () => {
+    const world = flatWorld()
+    for (let x = 2; x <= 8; x++) {
+        world.getTile([x, 7]).height = x < 5 ? 7 : x < 7 ? 6 : 1
+    }
+    const stroke = new TerrainStroke(
+        world,
+        {
+            tool: 'water',
+            size: 1,
+            noise: 0,
+            strength: 0.4,
+            followTerrain: false,
+        },
+        [2, 7],
+    )
+    stroke.apply([2, 7])
+    stroke.apply([8, 7])
+    expect(world.getTerrainWater([5, 7])).toBe(6.7)
+    expect(world.getTerrainWater([7, 7])).toBeUndefined()
+    expect(world.getTile([7, 7]).height).toBe(1)
+})
+
+test('flattens high and low ground to the chosen elevation while retaining cliffs at steep edges', () => {
+    const world = flatWorld()
+    world.getTile([5, 7]).height = 10
+    world.getTile([6, 7]).height = -4
+    const stroke = new TerrainStroke(
+        world,
+        {
+            tool: 'flatten',
+            size: 5,
+            noise: 1,
+            strength: 1,
+            targetHeight: 6.25,
+        },
+        [5, 7],
+    )
+    stroke.apply([5, 7])
+    stroke.apply([9, 7])
+    for (let x = 5; x <= 9; x++) expect(world.getTile([x, 7]).height).toBe(6.25)
+    expect(world.getTile([5, 5]).type).toBe(TileType.Step)
+    expect(world.getTile([5, 3]).height).toBe(2)
+})

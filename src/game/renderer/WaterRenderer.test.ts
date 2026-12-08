@@ -206,9 +206,11 @@ test('updates painted water geometry and masks drained water from the original m
     expect(renderer.group.children[0]).toBe(generatedMesh)
     const painted = renderer.group.children[1] as Mesh
     expect(painted.geometry.getAttribute('position').count).toBeGreaterThan(4)
-    expect(painted.geometry.getAttribute('position').getY(0)).toBeCloseTo(
-        2 * config.renderer.tileSize,
+    const positions = painted.geometry.getAttribute('position')
+    const peak = Math.max(
+        ...Array.from({ length: positions.count }, (_, i) => positions.getY(i)),
     )
+    expect(peak).toBeCloseTo(2 * config.renderer.tileSize)
 
     const eastShore = (mesh: Mesh) => {
         const attribute = mesh.geometry.getAttribute('position')
@@ -233,6 +235,35 @@ test('updates painted water geometry and masks drained water from the original m
     renderer.destroy()
 })
 
+test('caps suspended water from older saves and tucks a downhill shore into the bank', () => {
+    const tiles = Array.from({ length: 5 }, () =>
+        Array.from({ length: 7 }, () => Object.assign(new MeadowTile(), { height: 0 })),
+    )
+    const world = new World(tiles, [])
+    world.setTerrainTile([2, 2], Object.assign(new WaterTile(), { height: 8 }), 9)
+    world.setTerrainTile([3, 2], Object.assign(new WaterTile(), { height: 2 }), 9)
+    const restored = World.fromJSON(world.toJSON())
+    const renderer = new WaterRenderer(restored)
+    const mesh = renderer.group.children[0] as Mesh
+    const positions = mesh.geometry.getAttribute('position')
+    const scale = config.renderer.tileSize
+    const points = Array.from({ length: positions.count }, (_, i) => ({
+        x: positions.getX(i) / scale,
+        height: positions.getY(i) / scale,
+        y: positions.getZ(i) / scale,
+    }))
+    const lowerChannel = points.find(
+        ({ x, y }) => Math.abs(x - 3) < 0.001 && Math.abs(y - 2) < 0.001,
+    )
+    const downhillEdge = points.find(({ x, y }) => x > 3.001 && Math.abs(y - 2) < 0.001)
+    expect(lowerChannel?.height).toBeCloseTo(3.5)
+    expect(downhillEdge?.height).toBeLessThan(2)
+    expect(mesh.geometry.groups.some(({ materialIndex }) => materialIndex === 1)).toBe(
+        true,
+    )
+    renderer.destroy()
+})
+
 test.each([true, false])(
     'connects water with falls only when the levels differ (%s)',
     async (drop) => {
@@ -242,11 +273,18 @@ test.each([true, false])(
             ),
         )
         const level = drop ? 3 : 0.7
+        if (drop) for (let x = 4; x < 7; x++) tiles[5]![x]!.height = 2
         tiles[5]![3] = Object.assign(new WaterTile(), { height: level - 0.5 })
         const world = new World(tiles, [
             { kind: 'lake', tiles: [[3, 5]], elevation: level },
         ])
-        const brush = { tool: 'water', size: 1, strength: 0.4, noise: 0 } as const
+        const brush = {
+            tool: 'water',
+            size: 1,
+            strength: 0.4,
+            noise: 0,
+            followTerrain: false,
+        } as const
         new TerrainStroke(world, brush, [7, 5]).apply([7, 5])
         const renderer = new WaterRenderer(world)
         expect(

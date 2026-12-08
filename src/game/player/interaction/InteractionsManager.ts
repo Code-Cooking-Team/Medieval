@@ -15,6 +15,7 @@ export class InteractionsManager {
     private build: BuildInteractions
     private terrain: TerrainInteractions
     private terrainBrush?: TerrainBrush
+    private sampleTerrainHeight?: (height: number) => void
     private menuOpen = false
     private destroyed = false
 
@@ -56,7 +57,10 @@ export class InteractionsManager {
     private updateMode = () => {
         if (this.destroyed) return
         this.keyboard.menuOpen = this.menuOpen
-        this.terrain.setBrush(this.menuOpen ? undefined : this.terrainBrush)
+        this.terrain.setBrush(
+            this.menuOpen ? undefined : this.terrainBrush,
+            this.menuOpen ? undefined : this.sampleTerrainHeight,
+        )
         if (this.menuOpen || this.terrainBrush) {
             this.build.disable()
             this.select.disable()
@@ -83,8 +87,12 @@ export class InteractionsManager {
         this.updateMode()
     }
 
-    public setTerrainBrush(brush?: TerrainBrush) {
+    public setTerrainBrush(
+        brush?: TerrainBrush,
+        sampleHeight?: (height: number) => void,
+    ) {
         this.terrainBrush = brush
+        this.sampleTerrainHeight = sampleHeight
         this.updateMode()
     }
 }

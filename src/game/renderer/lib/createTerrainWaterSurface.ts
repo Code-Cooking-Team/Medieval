@@ -51,7 +51,7 @@ export function createTerrainWaterSurface(
             x,
             y,
             bed: tile.height,
-            level: edit === undefined ? original : (edit ?? undefined),
+            level: edit === undefined ? original : world.getPaintedWaterLevel([x, y]),
         }
     }
     const cornerVertex = ({ x, y, level }: Corner) => addVertex(`${x},${y}`, x, level!, y)
@@ -64,10 +64,11 @@ export function createTerrainWaterSurface(
         // the waterline, use spatial noise to stagger the reach of adjacent edges.
         const margin = 0.26 + shoreNoise.layered(dry.x / 3, dry.y / 3) * 0.16
         const reach = depth / (depth + Math.max(margin, Math.abs(exposed)))
+        const edgeHeight = Math.min(level, mix(wet.bed, dry.bed, reach))
         const index = addVertex(
             `${wet.x},${wet.y}:${dry.x},${dry.y}`,
             mix(wet.x, dry.x, reach),
-            level,
+            edgeHeight,
             mix(wet.y, dry.y, reach),
         )
         shoreVertices[index] = 1

@@ -21,6 +21,7 @@ export type WaterRegion =
       }
 
 export const SHORE_OVERLAP = 2
+export const MAX_PAINTED_WATER_DEPTH = 1.5
 
 export function expandWaterFootprint(
     tiles: Position[],
