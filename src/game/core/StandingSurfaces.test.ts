@@ -12,8 +12,9 @@ import { SmallRockActor } from '+game/actors/RockActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
 import { Game } from '+game/Game'
 import { HumanPlayer } from '+game/player/HumanPlayer'
-import { createCliffShelfGeometry, pickCliffShelfTop } from '+game/renderer/lib/createCliffShelfGeometry'
+import { createCliffShelfGeometry } from '+game/renderer/lib/createCliffShelfGeometry'
 import { StandingSurfaceRenderer } from '+game/renderer/StandingSurfaceRenderer'
+import { getCliffShelves } from '+game/world/cliffShelves'
 import { MeadowTile, StepTile, Tile, WallTile, WaterTile } from '+game/world/Tile'
 import { World } from '+game/world/World'
 
@@ -293,70 +294,58 @@ test('the raised marker receives movement clicks near the edge of the square', (
     }
 })
 
-test.each([2, 3])('a %i-wide cliff shelf matches the mesh and is reachable in both directions', async (size) => {
-    const world = new World(
-        Array.from({ length: 16 }, () =>
-            Array.from({ length: 16 }, (_, x) =>
-                Object.assign(x < 7 ? new StepTile() : size === 2 && x >= 9 ? new WaterTile() : new Tile(), {
-                    height: x < 7 ? 5 : 0,
-                }),
+test.each([2, 3])(
+    'a %i-wide cliff shelf stays visible and has no walkable surface',
+    async (size) => {
+        const world = new World(
+            Array.from({ length: 16 }, () =>
+                Array.from({ length: 16 }, (_, x) =>
+                    Object.assign(
+                        x < 7
+                            ? new StepTile()
+                            : size === 2 && x >= 9
+                              ? new WaterTile()
+                              : new Tile(),
+                        {
+                            height: x < 7 ? 5 : 0,
+                        },
+                    ),
+                ),
             ),
-        ),
-    )
-    const pf = new Pathfinding(world)
-    const spots = [...pf.surfaces.all()]
-    expect(spots).toHaveLength(size ** 2)
-    const entrance = spots.find(({ ground }) => ground.length)!
-    const [x, y] = entrance.ground[0]!
-    const ground = { x, y }
-    expect(Math.abs(entrance.height - world.getTile([x, y]).height)).toBeLessThan(0.3)
-    const target = toStep(spots.at(-1)!)
-    const path = await pf.findMovementPath(ground, target)
-    expect(path?.at(-1)).toEqual(target)
-    expect((await pf.findMovementPath(target, ground))?.at(-1)).toEqual(ground)
-    expect(world.getTile([target.x, target.y]).height).toBe(0)
-
-    const geometry = createCliffShelfGeometry(world, 1)
-    const material = new MeshBasicMaterial()
-    expect(new Set(spots.map(({ height }) => height)).size).toBeGreaterThan(1)
-    const mesh = new Mesh(geometry, material)
-    for (const {
-        position: [spotX, spotY],
-        height,
-    } of spots) {
-        const raycaster = new Raycaster(
-            new Vector3(spotX, 10, spotY),
-            new Vector3(0, -1, 0),
         )
-        expect(raycaster.intersectObject(mesh)[0]?.point.y).toBeCloseTo(height)
+        const pf = new Pathfinding(world)
+        const [shelf] = getCliffShelves(world)
+        expect(shelf?.tops).toHaveLength(size ** 2)
+        expect([...pf.surfaces.all()]).toHaveLength(0)
+        const geometry = createCliffShelfGeometry(world, 1)
+        const material = new MeshBasicMaterial()
+        const mesh = new Mesh(geometry, material)
+        for (const {
+            position: [x, y],
+            height,
+        } of shelf!.tops) {
+            const raycaster = new Raycaster(new Vector3(x, 10, y), new Vector3(0, -1, 0))
+            expect(raycaster.intersectObject(mesh)[0]?.point.y).toBeCloseTo(height)
+            const target = { x, y, surface: `cliff:${x},${y}` }
+            expect(await pf.findMovementPath({ x: 7, y: 1 }, target)).toBeUndefined()
+        }
+        geometry.dispose()
+        material.dispose()
+    },
+)
+
+test('loads old walkable cliff tiles as blocked and moves stranded units to safe ground', () => {
+    const { game, player } = fixture()
+    const unit = game.spawnActor(HumanActor, player, [8, 8])!
+    unit.path = [{ x: 9, y: 8 }]
+    const saved = game.toJSON()
+    const legacyCliff = { ...new StepTile().toJSON(), height: 5, canWalk: true }
+    for (let y = 7; y <= 9; y++) {
+        for (let x = 7; x <= 9; x++) saved.world.tiles[y]![x] = legacyCliff
     }
-    const outerX = Math.max(...spots.map(({ position }) => position[0]))
-    const outerSpot = spots.filter(({ position }) => position[0] === outerX)[1]!
-    const edgeX = outerX + (size === 3 ? 0.4 : 0.25)
-    const edgeZ = outerSpot.position[1]
-    const edgeRay = new Raycaster(
-        new Vector3(edgeX, 10, edgeZ),
-        new Vector3(0, -1, 0),
-    )
-    const edgeHit = edgeRay.intersectObject(mesh)[0]!
-    expect(pickCliffShelfTop(edgeHit, edgeX, edgeZ)?.id).toBe(outerSpot.id)
-    const middleX = spots.reduce((sum, { position }) => sum + position[0], 0) / spots.length
-    const sideZ = Math.max(...spots.map(({ position }) => position[1])) + 0.6
-    const sideRay = new Raycaster(new Vector3(middleX, 10, sideZ), new Vector3(0, -1, 0))
-    const sideHit = sideRay.intersectObject(mesh)[0]!
-    expect(pickCliffShelfTop(sideHit, middleX, sideZ)?.position[1]).toBeCloseTo(sideZ - 0.6)
-    geometry.dispose()
-    material.dispose()
-
-    const position = outerSpot.position
-    const original = world.getTile(position)
-    world.setTile(position, Object.assign(new WallTile(original), { buildingId: 'wall' }))
-    pf.update()
-    expect(pf.surfaces.get(outerSpot.id)).toBeUndefined()
-    const rebuilt = new Pathfinding(new World(world.tiles, world.waterRegions, world.seed))
-    expect([...pf.surfaces.all()]).toEqual([...rebuilt.surfaces.all()])
-
-    world.setTile(position, original)
-    pf.update()
-    expect([...pf.surfaces.all()]).toEqual(spots)
+    const restored = Game.fromJSON(saved)
+    const human = restored.getActorById(unit.id) as HumanActor
+    expect(restored.world.getTile([8, 8]).canWalk).toBe(false)
+    expect(restored.pf.canStandOnGround(human.position)).toBe(true)
+    expect(human.hasPath()).toBe(false)
 })

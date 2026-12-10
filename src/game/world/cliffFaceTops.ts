@@ -1,28 +1,19 @@
-import { MAX_STEP_HEIGHT, type StandingSurface } from '+game/core/StandingSurfaces'
-import { type Position } from '+game/types'
-
 import { forEachCliffFace } from './cliffFaces'
+import { type CliffTop } from './cliffProfile'
 import { type World } from './World'
-
-const neighbors: Position[] = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-]
 
 // Anchor blocks align with the four-tile spacing in forEachCliffFace.
 const FACE_BLOCK_SIZE = 32
 const cache = new WeakMap<
     World,
-    Map<string, { revision: number; surfaces: Map<string, StandingSurface> }>
+    Map<string, { revision: number; tops: Map<string, CliffTop> }>
 >()
 
-export function getCliffFaceSurfaces(world: World, occupied: ReadonlySet<string>) {
+export function getCliffFaceTops(world: World, occupied: ReadonlySet<string>) {
     let blocks = cache.get(world)
     if (!blocks) cache.set(world, (blocks = new Map()))
     const [width, height] = world.getSize()
-    const surfaces = new Map<string, StandingSurface>()
+    const tops = new Map<string, CliffTop>()
     for (let top = 5; top < height - 5; top += FACE_BLOCK_SIZE) {
         for (let left = 5; left < width - 5; left += FACE_BLOCK_SIZE) {
             const right = Math.min(left + FACE_BLOCK_SIZE, width - 5)
@@ -38,27 +29,27 @@ export function getCliffFaceSurfaces(world: World, occupied: ReadonlySet<string>
             if (block?.revision !== revision) {
                 block = {
                     revision,
-                    surfaces: getBlockSurfaces(world, { left, top, right, bottom }),
+                    tops: getBlockTops(world, { left, top, right, bottom }),
                 }
                 blocks.set(key, block)
             }
-            for (const [key, surface] of block.surfaces) {
+            for (const [key, top] of block.tops) {
                 if (
                     !occupied.has(key) &&
-                    (surfaces.get(key)?.height ?? -Infinity) < surface.height
+                    (tops.get(key)?.height ?? -Infinity) < top.height
                 )
-                    surfaces.set(key, surface)
+                    tops.set(key, top)
             }
         }
     }
-    return [...surfaces.values()]
+    return [...tops.values()]
 }
 
-function getBlockSurfaces(
+function getBlockTops(
     world: World,
     bounds: NonNullable<Parameters<typeof forEachCliffFace>[2]>,
 ) {
-    const surfaces = new Map<string, StandingSurface>()
+    const tops = new Map<string, CliffTop>()
     forEachCliffFace(
         world,
         (vertices, shelf, triangles) => {
@@ -94,32 +85,13 @@ function getBlockSurfaces(
                         const tile = world.hasTile([x, z])
                         if (!tile || tile.buildingId || height - tile.height < 0.15)
                             continue
-                        if ((surfaces.get(key)?.height ?? -Infinity) >= height) continue
-                        const ground = neighbors
-                            .map(([dx, dz]): Position => [x + dx, z + dz])
-                            .filter((position) => {
-                                const approach = world.hasTile(position)
-                                return (
-                                    approach?.canWalk &&
-                                    !approach.buildingId &&
-                                    Math.abs(approach.height - height) <= MAX_STEP_HEIGHT
-                                )
-                            })
-                        if (ground.length) {
-                            surfaces.set(key, {
-                                id: `cliff-face:${key}`,
-                                position: [x, z],
-                                height,
-                                ground,
-                                links: [],
-                                halfWidth: 0.18,
-                            })
-                        }
+                        if ((tops.get(key)?.height ?? -Infinity) >= height) continue
+                        tops.set(key, { position: [x, z], height })
                     }
                 }
             }
         },
         bounds,
     )
-    return surfaces
+    return tops
 }

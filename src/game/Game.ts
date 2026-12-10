@@ -28,6 +28,7 @@ import { Pathfinding } from './core/Pathfinding'
 import type { WoodStorageBuilding } from './core/WoodStorageBuilding'
 import { playerFromJSON } from './player'
 import { HumanPlayer } from './player/HumanPlayer'
+import { Projectiles } from './projectiles/Projectiles'
 import { type ActorBlueprint, ActorType, type Position } from './types'
 import { prepareRockPlacement, rockFootprint } from './world/rockPlacement'
 import { createTerrainNoise, smooth } from './world/terrainNoise'
@@ -54,6 +55,7 @@ const occupiesBuildingSpace = (TileClass: TileClass) =>
 export class Game {
     public pf: Pathfinding
     public actors: Actor[] = []
+    public readonly projectiles = new Projectiles()
     public readonly wildlife?: WildlifePopulation
     loop: any
     private clockMinutes = 8 * 60
@@ -136,6 +138,10 @@ export class Game {
             }
             if (meals > 0) this.consumeMealMeat(meals)
         }
+        this.projectiles.tick(
+            deltaMs,
+            (actor) => !actor.isDead() && this.getActorById(actor.id) === actor,
+        )
         this.pf.tick()
         this.wildlife?.tick(deltaMs)
         this.actors.forEach((actor) => {
@@ -719,7 +725,8 @@ export class Game {
     private resolveUnsupportedUnits() {
         const { surfaces } = this.pf
         for (const unit of this.actors.filter(isWalkableActor)) {
-            if (unit.surface && surfaces.height(unit.standingPosition) === undefined) {
+            const oldSurface = unit.surface
+            if (oldSurface && surfaces.height(unit.standingPosition) === undefined) {
                 unit.surface = undefined
                 unit.cancelPath()
             } else if (
@@ -727,6 +734,15 @@ export class Game {
                     (step) => step.surface && surfaces.height(step) === undefined,
                 )
             ) {
+                unit.cancelPath()
+            }
+
+            const onCliff =
+                this.world.hasTile(unit.position)?.type === TileType.Step ||
+                oldSurface?.startsWith('cliff:') ||
+                oldSurface?.startsWith('cliff-face:')
+            if (onCliff && !unit.surface && !this.pf.canStandOnGround(unit.position)) {
+                unit.position = this.pf.findNearestGround(unit.position) ?? unit.position
                 unit.cancelPath()
             }
         }

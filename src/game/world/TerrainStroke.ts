@@ -159,7 +159,11 @@ export class TerrainStroke {
         if (tile instanceof RockTile)
             return !sculpt && tile.rockSize === 1 && !tile.previousTile
         // Large rock footprints also reserve the ground around their center.
-        return tile.canWalk || (!sculpt && tile.type === TileType.Water)
+        return (
+            tile.canWalk ||
+            tile instanceof StepTile ||
+            (!sculpt && tile.type === TileType.Water)
+        )
     }
 
     private sculpt([x, y]: Position, tile: Tile, weight: number) {

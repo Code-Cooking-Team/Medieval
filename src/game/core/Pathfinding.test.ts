@@ -1,7 +1,7 @@
-import { Tile, WallTile } from '+game/world/Tile'
+import { StepTile, Tile, WallTile } from '+game/world/Tile'
+import { World } from '+game/world/World'
 
 import { expect, test, vi } from 'bun:test'
-import { World } from '+game/world/World'
 
 import { Pathfinding } from './Pathfinding'
 
@@ -40,6 +40,27 @@ test('both route planners go around steep terrain in either direction', async ()
         )
         expect(route?.path.length).toBeGreaterThan(1)
     }
+})
+
+test('a wall that meets a rocky slope blocks the ground detour and live movement', async () => {
+    const world = makeWorld([
+        [0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0],
+        [0, 0.2, 0.5, 0.2, 0],
+    ])
+    world.setMultipleTiles((set) => {
+        set([2, 0], new WallTile())
+        set([2, 1], new WallTile())
+        set([2, 2], Object.assign(new StepTile(), { height: 0.5 }))
+    })
+    const pathfinding = new Pathfinding(world)
+    const order = pathfinding.findMovementPath({ x: 1, y: 1 }, { x: 3, y: 1 })
+    pathfinding.tick()
+    expect(await order).toBeUndefined()
+    expect(
+        pathfinding.findRoute([1, 1], [{ target: 'other side', positions: [[3, 1]] }]),
+    ).toBeUndefined()
+    expect(pathfinding.canStep([1, 2], [2, 2])).toBe(false)
 })
 
 test('a terrain update closes steep edges for new paths and previously planned steps', async () => {

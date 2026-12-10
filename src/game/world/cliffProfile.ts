@@ -1,6 +1,13 @@
+import { type Position } from '+game/types'
+
 import { type World } from './World'
 
-// Cross sections shared by the cliff ribs and their wider walkable shelves.
+export interface CliffTop {
+    position: Position
+    height: number
+}
+
+// Cross sections shared by the cliff ribs and their wider shelves.
 export const shelfProfiles = [
     [
         [0.55, 0],

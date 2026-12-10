@@ -1,12 +1,35 @@
 import type { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
+import { DeerActor } from '+game/actors/units/deer/DeerActor'
+import { type HumanActor } from '+game/actors/units/human/HumanActor'
 import { type Actor } from '+game/core/Actor'
+import { WalkableActor } from '+game/core/WalkableActor'
 import { ActorType, type Path, type Position } from '+game/types'
 import { distanceBetweenPoints, isSamePosition } from '+helpers/math'
 
 import { Profession, type ProfessionJSON } from './Profession'
 import { ProfessionType } from './types'
 
-const attackRange = 2.4
+const spearRange = 18
+const throwDistance = (2 * spearRange) / 3
+const spearImpactStartleRange = 6
+export const spearWindupTicks = 2
+
+const pointBlankHitChance = 0.92
+const maxRangeHitChance = 0.3
+
+const heightBonusPerTile = 0.12
+const maxHeightBonus = 0.32
+
+function hitChance(distance: number, heightAdvantage: number) {
+    const rangeFraction = distance / spearRange
+    const baseChance =
+        pointBlankHitChance + (maxRangeHitChance - pointBlankHitChance) * rangeFraction
+    const heightBonus = Math.max(
+        -maxHeightBonus,
+        Math.min(maxHeightBonus, heightAdvantage * heightBonusPerTile),
+    )
+    return Math.max(0.05, Math.min(0.95, baseChance + heightBonus))
+}
 const retryTicks = 8
 const meatYield = { [ActorType.Deer]: 20, [ActorType.Boar]: 30 }
 
@@ -21,12 +44,19 @@ export class HunterProfession extends Profession {
     public carriedMeat = 0
     private route?: Route
     private retryIn = 0
+    private inFlight = false
+    private preparingThrow?: { target: Actor; ticks: number }
+    private checkRestoredPrey = false
 
     public setHut(hut: HunterHutActor) {
         this.hutId = hut.id
-        this.preyId = undefined
         this.actor.target = undefined
         this.actor.cancelPath()
+        this.onMoveOrder()
+    }
+
+    public onMoveOrder() {
+        this.preyId = undefined
         this.reset()
     }
 
@@ -34,6 +64,7 @@ export class HunterProfession extends Profession {
         super.reset()
         this.route = undefined
         this.retryIn = 0
+        this.cancelThrow()
     }
 
     public getAttackDamage() {
@@ -46,47 +77,62 @@ export class HunterProfession extends Profession {
 
         // Retaliation interrupts both hunting and delivery without discarding meat.
         if (this.actor.target) {
+            this.preyId = undefined
             this.retryIn = 0
             const target = this.actor.target
             if (this.isLive(target)) this.pursue(target)
-            else this.actor.target = undefined
+            else {
+                this.actor.target = undefined
+                this.cancelThrow()
+            }
             return
         }
 
         // Explicit movement orders take precedence over autonomous work.
         if (this.actor.isFindingPath || this.actor.hasPath()) {
-            this.route = undefined
-            this.preyId = undefined
+            this.onMoveOrder()
             if (!this.actor.isFindingPath) this.actor.move()
             return
         }
-        if (this.actor.surface) return
+        if (this.actor.surface) {
+            this.onMoveOrder()
+            return
+        }
         if (this.retryIn-- > 0) return
 
         if (this.carriedMeat > 0) {
+            this.preyId = undefined
+            this.cancelThrow()
             this.deliver()
             return
         }
         if (!this.huts().some((hut) => hut.getFreeMeatStorage() > 0)) {
             this.preyId = undefined
             this.route = undefined
+            this.cancelThrow()
             this.retryIn = retryTicks
             return
         }
 
         let prey = this.preyId ? this.game.getActorById(this.preyId) : undefined
-        if (!prey || !this.isLive(prey)) {
+        const restoredReservations =
+            this.checkRestoredPrey && prey ? this.reservedPrey() : undefined
+        const restoredConflict = prey && restoredReservations?.has(prey.id)
+        this.checkRestoredPrey = false
+        if (!prey || !this.isLive(prey) || restoredConflict) {
+            this.preyId = undefined
+            this.cancelThrow()
             if (this.game.isNight) return
+            const reserved = restoredReservations ?? this.reservedPrey()
             const route = this.game.pf.findRoute(
                 this.actor.position,
                 this.game
                     .findActorsByType(ActorType.Deer)
-                    .filter((deer) => this.isLive(deer))
+                    .filter((deer) => !reserved.has(deer.id))
                     .map((deer) => ({ target: deer, positions: [deer.position] })),
                 false,
             )
             if (!route) {
-                this.preyId = undefined
                 this.route = undefined
                 this.retryIn = retryTicks
                 return
@@ -102,6 +148,22 @@ export class HunterProfession extends Profession {
         return !actor.isDead() && this.game.getActorById(actor.id) === actor
     }
 
+    private reservedPrey() {
+        const reserved = new Set<string>()
+        for (const actor of this.game.findActorsByType(ActorType.Human) as HumanActor[]) {
+            const job = actor.profession
+            if (
+                job instanceof HunterProfession &&
+                job !== this &&
+                job.preyId &&
+                !actor.target
+            ) {
+                reserved.add(job.preyId)
+            }
+        }
+        return reserved
+    }
+
     private huts() {
         return this.game
             .findActorsByType(ActorType.HunterHut)
@@ -112,42 +174,146 @@ export class HunterProfession extends Profession {
     }
 
     private pursue(target: Actor) {
-        for (let step = 0; step <= 2; step++) {
-            if (
-                distanceBetweenPoints(this.actor.position, target.position) <= attackRange
-            ) {
-                this.route = undefined
-                this.actor.cancelPath()
-                this.actor.recordAction('attack', target.position)
-                const damage = target.hit(this.actor.getAttackDamage(), this.actor)
-                if (damage > 0 && target.isDead()) {
-                    if (
-                        target.type === ActorType.Deer ||
-                        target.type === ActorType.Boar
-                    ) {
-                        this.carriedMeat += meatYield[target.type]
-                    }
-                    this.preyId = undefined
-                    this.actor.target = undefined
+        if (this.inFlight) return
+        const distance = distanceBetweenPoints(this.actor.position, target.position)
+        const preparation = this.preparingThrow
+        if (preparation) {
+            if (preparation.target === target && distance <= spearRange) {
+                if (--preparation.ticks === 0) {
+                    this.preparingThrow = undefined
+                    this.throwSpear(target, distance)
                 }
                 return
             }
-            if (step === 2) return
-            if (!this.routeIsCurrent(target, target.position)) {
-                const route = this.game.pf.findRoute(this.actor.position, [
-                    { target, positions: [target.position] },
-                ])
-                if (!route) {
-                    this.preyId = undefined
-                    this.actor.target = undefined
-                    this.route = undefined
-                    this.retryIn = retryTicks
-                    return
-                }
-                this.setRoute(target, target.position, route.path)
-            }
-            if (!this.moveAlongRoute()) return
+            this.cancelThrow()
         }
+        if (this.prepareThrow(target, distance)) return
+
+        if (!this.routeIsCurrent(target, target.position)) {
+            const route = this.game.pf.findRoute(this.actor.position, [
+                { target, positions: [target.position] },
+            ])
+            if (!route) {
+                this.preyId = undefined
+                this.actor.target = undefined
+                this.route = undefined
+                this.retryIn = retryTicks
+                return
+            }
+            this.setRoute(target, target.position, route.path)
+        }
+        // Like other humans, hunters take one movement step per tick.
+        if (this.moveAlongRoute()) this.prepareThrow(target)
+    }
+
+    private prepareThrow(
+        target: Actor,
+        distance = distanceBetweenPoints(this.actor.position, target.position),
+    ) {
+        if (distance > throwDistance) return false
+
+        this.route = undefined
+        this.actor.cancelPath()
+        this.preparingThrow = { target, ticks: spearWindupTicks }
+        this.actor.recordAction('aimSpear', target.position)
+        return true
+    }
+
+    private cancelThrow() {
+        this.preparingThrow = undefined
+        if (this.actor.lastAction?.kind === 'aimSpear') this.actor.lastAction = undefined
+    }
+
+    private throwSpear(target: Actor, distance: number) {
+        const [x, z] = this.actor.position
+        const [targetX, targetZ] = target.position
+        const shooterHeight = this.standingHeight(this.actor)
+        const targetHeight = this.standingHeight(target)
+        const hit = Math.random() < hitChance(distance, shooterHeight - targetHeight)
+        const landing = hit ? target.position : this.missPosition(target.position, x, z)
+        const ground = this.game.world.getTile(landing).height
+        const origin = { x, y: shooterHeight + 1.15, z }
+        const aim = hit
+            ? { x: targetX, y: targetHeight + 0.72, z: targetZ }
+            : { x: landing[0], y: ground - 0.08, z: landing[1] }
+        const damage = this.actor.getAttackDamage()
+
+        this.actor.recordAction('throw', target.position)
+        this.inFlight = true
+        this.game.projectiles.launch({
+            origin,
+            aim,
+            landing: { x: landing[0], y: ground - 0.08, z: landing[1] },
+            target: hit ? target : undefined,
+            onImpact: (aimedTarget) => {
+                this.inFlight = false
+                const victim = aimedTarget ?? this.resolveGroundImpact(landing)
+                if (!victim) return false
+
+                const friendlyFire = !aimedTarget && victim.player === this.actor.player
+                this.applySpearHit(victim, damage, friendlyFire ? undefined : this.actor)
+                return true
+            },
+        })
+    }
+
+    private resolveGroundImpact(landing: Position) {
+        const nearby = this.game.findActorsByPosition(landing, spearImpactStartleRange)
+        const victim = nearby.find(
+            (actor) =>
+                actor instanceof WalkableActor &&
+                actor !== this.actor &&
+                !actor.surface &&
+                isSamePosition(actor.position, landing),
+        )
+        for (const actor of nearby) {
+            if (actor !== victim && actor instanceof DeerActor) actor.startle(landing)
+        }
+        return victim
+    }
+
+    private applySpearHit(victim: Actor, damage: number, attacker?: Actor) {
+        const dealt = victim.hit(
+            victim.type === ActorType.Deer ? victim.hp : damage,
+            attacker,
+        )
+        if (dealt <= 0 || !victim.isDead() || this.actor.profession !== this) return
+
+        if (
+            !this.actor.isDead() &&
+            (victim.type === ActorType.Deer || victim.type === ActorType.Boar)
+        ) {
+            this.carriedMeat += meatYield[victim.type]
+        }
+        if (this.preyId === victim.id) this.preyId = undefined
+        if (this.actor.target === victim) this.actor.target = undefined
+    }
+
+    private standingHeight(actor: Actor) {
+        const height = this.game.world.getTile(actor.position).height
+        return actor instanceof WalkableActor && actor.surface
+            ? (this.game.pf.surfaces.height(actor.standingPosition) ?? height)
+            : height
+    }
+
+    private missPosition(target: Position, x: number, z: number): Position {
+        const dx = target[0] - x
+        const dz = target[1] - z
+        const distance = Math.hypot(dx, dz)
+        const spread = 1.5 + distance * 0.08
+        const offsetX = distance ? Math.round((-dz / distance) * spread) : 0
+        const offsetZ = distance
+            ? Math.round((dx / distance) * spread)
+            : Math.round(spread)
+        const side = Math.random() < 0.5 ? -1 : 1
+        for (const sign of [side, -side]) {
+            const landing: Position = [
+                target[0] + sign * offsetX,
+                target[1] + sign * offsetZ,
+            ]
+            if (this.game.world.hasTile(landing)) return landing
+        }
+        return target
     }
 
     private deliver() {
@@ -225,6 +391,7 @@ export class HunterProfession extends Profession {
         super.fromJSON(json)
         this.hutId = hutId
         this.preyId = preyId
+        this.checkRestoredPrey = preyId !== undefined
         this.carriedMeat = Math.max(0, carriedMeat ?? 0)
         this.reset()
     }

@@ -25,9 +25,8 @@ export function prepareRockPlacement(
         const tile = tiles[y]?.[x]
         if (
             !tile?.canWalk ||
-            (tile.type !== TileType.Step &&
-                (!tile.canBuild ||
-                    (tile.type !== TileType.Meadow && tile.type !== TileType.Forest)))
+            !tile.canBuild ||
+            (tile.type !== TileType.Meadow && tile.type !== TileType.Forest)
         )
             return
         const replacement =

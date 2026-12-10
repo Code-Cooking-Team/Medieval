@@ -1,6 +1,7 @@
 import { config } from '+config'
 import { ACTOR_MODEL_OBJECT3D_NAME } from '+game/const'
 import { BuilderProfession } from '+game/professions/BuilderProfession'
+import { spearWindupTicks } from '+game/professions/HunterProfession'
 import { type Profession } from '+game/professions/Profession'
 import { ProfessionType } from '+game/professions/types'
 import { WoodcutterProfession } from '+game/professions/WoodcutterProfession'
@@ -47,6 +48,8 @@ interface HumanLocomotion {
     idle: AnimationAction
     walk: AnimationAction
     attack: AnimationAction
+    aimSpear: AnimationAction
+    throw: AnimationAction
     swordAttack?: AnimationAction
     chop: AnimationAction
     build: AnimationAction
@@ -85,6 +88,18 @@ const attackClip = createSwingClip(
     new Vector3(0, 0, 1),
     [0, 0.06, 0.13, 0.24],
     [0, -0.55, 0.9, 0],
+)
+const spearAimClip = createSwingClip(
+    'aimSpear',
+    new Vector3(1, 0, 0),
+    [0, 0.18, 0.4, 0.5],
+    [0, -0.75, -1.75, -0.5],
+)
+const throwClip = createSwingClip(
+    'throw',
+    new Vector3(1, 0, 0),
+    [0, 0.09, 0.28],
+    [-0.5, 0.95, 0],
 )
 const buildClip = createSwingClip(
     'build',
@@ -132,6 +147,8 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                 const idle = mixer.clipAction(idleClip).play()
                 const walk = mixer.clipAction(walkClip).setEffectiveWeight(0).play()
                 const attack = mixer.clipAction(attackClip).setLoop(LoopOnce, 1)
+                const aimSpear = mixer.clipAction(spearAimClip).setLoop(LoopOnce, 1)
+                aimSpear.clampWhenFinished = true
                 const swordClip = AnimationClip.findByName(gltf.animations, 'swordAttack')
                 const swordAttack = swordClip
                     ? mixer.clipAction(swordClip).setLoop(LoopOnce, 1)
@@ -153,6 +170,8 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                     idle,
                     walk,
                     attack,
+                    aimSpear,
+                    throw: mixer.clipAction(throwClip).setLoop(LoopOnce, 1),
                     swordAttack,
                     chop,
                     build,
@@ -239,7 +258,11 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
             return
 
         const swing = this.getSwing(actor, animation, action.kind)
-        if (animation.lastAction !== action || swing.isRunning()) {
+        if (
+            action.kind === 'aimSpear' ||
+            animation.lastAction !== action ||
+            swing.isRunning()
+        ) {
             return action.target
         }
     }
@@ -302,11 +325,18 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                 animation.lastAction = action
                 if (!finishingSwing) {
                     animation.attack.stop()
+                    animation.aimSpear.stop()
+                    animation.throw.stop()
                     swordAttack?.stop()
                     animation.chop.stop()
                     animation.build.stop()
                     if (atOrigin) {
                         animation.swingElapsed = 0
+                        if (action.kind === 'aimSpear') {
+                            animation.aimSpear.setDuration(
+                                (spearWindupTicks * config.core.tickTime) / 1000,
+                            )
+                        }
                         swing?.reset().play()
                     }
                 }
@@ -376,6 +406,7 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
         animation: HumanLocomotion,
     ): EquipmentVisual {
         const equipped = actor.getEquippedItem('Hands')
+        if (equipped === 'spear' && animation.throw.isRunning()) return null
         if (animation.attack.isRunning() || animation.swordAttack?.isRunning())
             return equipped
         if (animation.lastAction?.kind === 'build' && animation.build.isRunning())

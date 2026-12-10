@@ -1,8 +1,8 @@
-import { expect, it, test } from 'bun:test'
 import { config } from '+config'
 import { Pathfinding } from '+game/core/Pathfinding'
 import { WaterRenderer } from '+game/renderer/WaterRenderer'
 
+import { expect, it, test } from 'bun:test'
 import { Mesh } from 'three'
 
 import { DEFAULT_WORLD_SEED, generateWorld } from './generateWorld'
@@ -53,9 +53,12 @@ test('regional cliffs leave multiple walkable approaches between the same elevat
         const start = world.getTile([left, y])
         const end = world.getTile([right, y])
         expect(Math.abs(end.height - start.height)).toBeGreaterThan(4)
-        expect(world.tiles[y]!.slice(left, right + 1).every((tile) => tile.canWalk)).toBe(
-            true,
-        )
+        const tiles = world.tiles[y]!.slice(left, right + 1)
+        expect(tiles.every((tile) => tile.canWalk)).toBe(walkable)
+        if (!walkable)
+            expect(
+                tiles.some((tile) => tile.type === TileType.Step && !tile.canWalk),
+            ).toBe(true)
         const steps = Array.from({ length: right - left }, (_, i) => left + i)
         expect(steps.every((x) => pathfinding.canStep([x, y], [x + 1, y]))).toBe(walkable)
         expect(steps.every((x) => pathfinding.canStep([x + 1, y], [x, y]))).toBe(walkable)

@@ -3,7 +3,6 @@ import { type Actor } from '+game/core/Actor'
 import { toStep } from '+game/core/StandingSurfaces'
 import { type Game } from '+game/Game'
 import { type Renderer } from '+game/Renderer'
-import { pickCliffShelfTop } from '+game/renderer/lib/createCliffShelfGeometry'
 import { type Position } from '+game/types'
 
 import {
@@ -70,8 +69,6 @@ export class RaycastFinder {
         if (!hit?.face) return
         const x = (hit.point.x + width / 2) / size
         const y = (hit.point.z + depth / 2) / size
-        const shelf = pickCliffShelfTop(hit, x, y)
-        if (shelf) return toStep(shelf)
         const candidates = [...this.game.pf.surfaces.all()].filter((surface) => {
             const distance = (surface.height * size - origin.y) / direction.y
             if (distance < 0) return false

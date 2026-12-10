@@ -30,6 +30,7 @@ import {
     type OcclusionTarget,
     updateOcclusionDither,
 } from './renderer/lib/occlusionDither'
+import { ProjectileRenderer } from './renderer/ProjectileRenderer'
 import { SelectionPortraitRenderer } from './renderer/SelectionPortraitRenderer'
 import { StandingSurfaceRenderer } from './renderer/StandingSurfaceRenderer'
 import { WaterRenderer } from './renderer/WaterRenderer'
@@ -349,6 +350,18 @@ export class Renderer {
             this.addActorRenderer(renderer)
             renderer.init()
         })
+        const renderersByType = new Map(
+            this.actorRendererList.map((renderer) => [renderer.actorType, renderer]),
+        )
+        this.addBasicRenderer(
+            new ProjectileRenderer(
+                this.game,
+                this.rtsCamera.camera.position,
+                (actor) =>
+                    renderersByType.get(actor.type)?.getPortraitModel(actor)?.parent
+                        ?.position,
+            ),
+        )
     }
 
     private addBasicRenderer(renderer: BasicRenderer, addToRenderList = true) {

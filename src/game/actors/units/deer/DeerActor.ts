@@ -5,6 +5,7 @@ import { random } from '+helpers/random'
 
 const threatRange = 10
 const fleeDistance = 10
+const startleTicks = 12
 const escapeSearchSteps = 14
 const neighbors = [
     [1, 0],
@@ -30,6 +31,12 @@ export class DeerActor extends WalkableActor {
     private grazeTicks = random(14, 26, true)
     private stepTicks = 0
     private escapeRetryTicks = 0
+    private startleAlert?: { origin: Position; ticks: number }
+
+    public startle(origin: Position) {
+        this.startleAlert = { origin, ticks: startleTicks }
+        this.beginFleeing()
+    }
 
     public tick() {
         super.tick()
@@ -43,16 +50,15 @@ export class DeerActor extends WalkableActor {
                     distanceBetweenPoints(this.position, b.position),
             )[0]
 
-        if (threat) {
-            if (!this.isFleeing) {
-                this.cancelPath()
-                this.isFleeing = true
-                this.stepTicks = 0
-                this.escapeRetryTicks = 0
-            }
+        const alert = this.startleAlert
+        const threatPosition = threat?.position ?? alert?.origin
+        if (alert && --alert.ticks === 0) this.startleAlert = undefined
+
+        if (threatPosition) {
+            if (!this.isFleeing) this.beginFleeing()
 
             if (!this.hasPath() && this.escapeRetryTicks-- <= 0) {
-                this.path = this.findEscapePath(threat.position)
+                this.path = this.findEscapePath(threatPosition)
                 this.escapeRetryTicks = this.hasPath() ? 0 : 4
             }
         }
@@ -69,12 +75,19 @@ export class DeerActor extends WalkableActor {
             return
         }
 
-        if (this.isFindingPath || threat) return
+        if (this.isFindingPath || threatPosition) return
         this.isFleeing = false
         if (--this.grazeTicks > 0) return
 
         this.grazeTicks = random(14, 26, true)
         this.path = this.game.pf.findIdleStep(this.position)
+    }
+
+    private beginFleeing() {
+        this.cancelPath()
+        this.isFleeing = true
+        this.stepTicks = 0
+        this.escapeRetryTicks = 0
     }
 
     private canWalkTo(destination: Position) {

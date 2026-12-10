@@ -1,5 +1,5 @@
 import { type Path, type PathStep, type Position } from '+game/types'
-import { getCliffFaceSurfaces } from '+game/world/cliffFaceSurfaces'
+import { getCliffFaceTops } from '+game/world/cliffFaceTops'
 import { getCliffShelves } from '+game/world/cliffShelves'
 import { SMALL_ROCK_TOP } from '+game/world/rockPlacement'
 import { RockTile } from '+game/world/Tile'
@@ -365,6 +365,26 @@ export class Pathfinding {
         )
     }
 
+    public findNearestGround(position: Position): Position | undefined {
+        if (this.canStandOnGround(position)) return position
+        const [x, y] = position
+        const [width, height] = this.word.getSize()
+        for (let radius = 1; radius < Math.max(width, height); radius++) {
+            for (let offset = -radius; offset <= radius; offset++) {
+                const candidates: Position[] = [
+                    [x + offset, y - radius],
+                    [x + offset, y + radius],
+                    [x - radius, y + offset],
+                    [x + radius, y + offset],
+                ]
+                const ground = candidates.find((position) =>
+                    this.canStandOnGround(position),
+                )
+                if (ground) return ground
+            }
+        }
+    }
+
     private refreshTerrainSurfaces() {
         if (this.rockRevision !== this.word.rockRevision) {
             const rocks: StandingSurface[] = []
@@ -386,12 +406,11 @@ export class Pathfinding {
             this.rockSurfaces = rocks
             this.surfaces.replace('rocks', rocks)
         }
-        const shelves = getCliffShelves(this.word).flatMap(({ surfaces }) => surfaces)
+        const shelves = getCliffShelves(this.word).flatMap(({ tops }) => tops)
         const occupied = new Set(
             [...this.rockSurfaces, ...shelves].map(({ position }) => position.join(',')),
         )
-        const cliffs = [...shelves, ...getCliffFaceSurfaces(this.word, occupied)]
-        this.surfaces.replace('cliffs', cliffs)
+        const cliffs = [...shelves, ...getCliffFaceTops(this.word, occupied)]
         this.lowCliffClearance = new Set()
         for (const { position, height } of cliffs) {
             const clearance = height - this.word.getTile(position).height

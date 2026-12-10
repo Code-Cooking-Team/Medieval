@@ -82,8 +82,14 @@ export class StepTile extends Tile {
     public type = TileType.Step
     public color = generateSimilarColor(0x5c5b58, 20, true)
     public canBuild = false
+    public canWalk = false
     public treeChance = 0.005
     public height = random(1, 2) + 0.2
+
+    public override fromJSON(json: TileJSON) {
+        super.fromJSON(json)
+        this.canWalk = false
+    }
 }
 
 export class RockTile extends Tile {

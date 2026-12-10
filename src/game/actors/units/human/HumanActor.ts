@@ -11,7 +11,7 @@ import { random } from '+helpers/random'
 
 import { type Equipment, type EquipmentSlot, type ItemId, items } from './equipment'
 
-type HumanAction = 'attack' | 'chop' | 'build'
+type HumanAction = 'attack' | 'chop' | 'build' | 'aimSpear' | 'throw'
 
 export class HumanActor extends WalkableActor {
     public type = ActorType.Human
@@ -58,6 +58,8 @@ export class HumanActor extends WalkableActor {
         ) {
             this.cancelPath()
         }
+        if (this.profession !== profession && this.lastAction?.kind === 'aimSpear')
+            this.lastAction = undefined
         this.profession = profession
         this.selectImportance = profession.selectImportance
         this.equip('Hands', profession.defaultHeldItem)

@@ -1,12 +1,12 @@
-import { MAX_STEP_HEIGHT, type StandingSurface } from '+game/core/StandingSurfaces'
+import { MAX_STEP_HEIGHT } from '+game/core/StandingSurfaces'
 import { type Position } from '+game/types'
 
-import { cliffElevation } from './cliffProfile'
+import { cliffElevation, type CliffTop } from './cliffProfile'
 import { TileType } from './types'
 import { type World } from './World'
 
 export interface CliffShelf {
-    surfaces: StandingSurface[]
+    tops: CliffTop[]
     downhill: Position
     relief: number
     seed: number
@@ -37,7 +37,8 @@ export function getCliffShelves(world: World) {
 
     const [width, depth] = world.getSize()
     const shelves: CliffShelf[] = []
-    const blocks = cached?.blocks ?? new Map<string, { revision: number; shelf?: CliffShelf }>()
+    const blocks =
+        cached?.blocks ?? new Map<string, { revision: number; shelf?: CliffShelf }>()
     for (let blockY = 2; blockY < depth - 3; blockY += spacing) {
         for (let blockX = 2; blockX < width - 3; blockX += spacing) {
             const key = `${blockX},${blockY}`
@@ -59,8 +60,8 @@ export function getCliffShelves(world: World) {
             if (
                 shelf &&
                 !shelves.some((other) =>
-                    other.surfaces.some(({ position: [x, y] }) =>
-                        shelf!.surfaces.some(
+                    other.tops.some(({ position: [x, y] }) =>
+                        shelf!.tops.some(
                             ({ position: [sx, sy] }) =>
                                 Math.max(Math.abs(sx - x), Math.abs(sy - y)) < 10,
                         ),
@@ -88,8 +89,7 @@ function findShelf(
     for (let y = blockY; y < bottom; y++) {
         for (let x = blockX; x < right; x++) {
             const crest = world.hasTile([x, y])
-            if (!crest?.canWalk || crest.buildingId || crest.type !== TileType.Step)
-                continue
+            if (crest?.type !== TileType.Step || crest.buildingId) continue
             for (const direction of directions) {
                 const [dx, dy] = direction
                 const height = crest.height
@@ -117,7 +117,7 @@ function findShelf(
     return shelf
 }
 
-// The walkable tile centers and the rock mesh sample the same folds.
+// The tile centers and the rock mesh sample the same folds.
 export function cliffShelfTop(
     base: number,
     lateral: number,
@@ -154,7 +154,8 @@ function makeShelf(
     const farRim = world.getTile(at(width - 1, 0)).height
     const tilt = Math.max(-0.45, Math.min(0.45, (farRim - height) / (width - 1)))
     const base = height + (tilt * (width - 1)) / 2
-    const surfaces: StandingSurface[] = []
+    const tops: CliffTop[] = []
+    let matchingRimTiles = 0
     let lowest = height
     for (let column = 0; column < width; column++) {
         const approach = at(column, 0)
@@ -179,36 +180,19 @@ function makeShelf(
             )
                 return
             lowest = Math.min(lowest, tile.height)
-            surfaces.push({
-                id: `cliff:${position.join(',')}`,
-                position,
-                height: top,
-                halfWidth: 0.36,
-                ground:
-                    row === 1 &&
-                    ground?.canWalk &&
-                    !ground.buildingId &&
-                    Math.abs(ground.height - top) <= MAX_STEP_HEIGHT
-                        ? [approach]
-                        : [],
-                links: [],
-            })
+            tops.push({ position, height: top })
+            if (
+                row === 1 &&
+                ground &&
+                !ground.buildingId &&
+                (ground.canWalk || ground.type === TileType.Step) &&
+                Math.abs(ground.height - top) <= MAX_STEP_HEIGHT
+            ) {
+                matchingRimTiles++
+            }
         }
     }
-    if (
-        height - lowest < 2 ||
-        surfaces.filter(({ ground }) => ground.length).length < width - 1
-    )
-        return
-    for (const surface of surfaces) {
-        surface.links = surfaces
-            .filter(
-                ({ position }) =>
-                    Math.abs(position[0] - surface.position[0]) +
-                        Math.abs(position[1] - surface.position[1]) ===
-                    1,
-            )
-            .map(({ id }) => id)
-    }
-    return { surfaces, downhill, relief: height - lowest, seed, base, tilt, size: width }
+    if (height - lowest < 2 || matchingRimTiles < width - 1) return
+
+    return { tops, downhill, relief: height - lowest, seed, base, tilt, size: width }
 }
