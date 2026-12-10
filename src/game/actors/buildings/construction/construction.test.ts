@@ -396,7 +396,7 @@ test('builders and woodcutters use the remaining wood point when others are bloc
     tickUntil(game, () => !game.getActorById(site.id))
 
     const worker = game.spawnActor(HumanActor, player, [17, 18])!
-    camp.interact([worker])
+    camp.recruitment.equip(worker)
     const woodcutter = worker.profession as WoodcutterProfession
     woodcutter.fromJSON({ ...woodcutter.toJSON(), collectedTreeHP: 50 })
     for (let tick = 0; tick < 100 && woodcutter.hasWood; tick++) {
@@ -415,7 +415,7 @@ test('builders use Guildhall wood and a reassigned woodcutter refills it after r
     expect(hall.woodStock).toBe(350)
 
     const worker = game.spawnActor(HumanActor, player, [41, 20])!
-    camp.interact([worker])
+    camp.recruitment.equip(worker)
     const woodcutter = worker.profession as WoodcutterProfession
     woodcutter.fromJSON({ ...woodcutter.toJSON(), collectedTreeHP: 20 })
     expect(hall.interact([worker])).toBe(true)

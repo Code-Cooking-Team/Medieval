@@ -117,7 +117,12 @@ test.each([0, 1, 2, 3])(
     async (rotation) => {
         for (const Building of [BarracksActor, GuildhallActor]) {
             const { game, player } = fixture()
-            const building = game.spawnActor(Building, player, [16, 16], rotation)!
+            const building = game.spawnActor<BarracksActor | GuildhallActor>(
+                Building,
+                player,
+                [16, 16],
+                rotation,
+            )!
             expect(building).toBeDefined()
             const surfaces = [...game.pf.surfaces.all()]
             const [startX, startY] = surfaces[0]!.ground[0]!

@@ -27,7 +27,7 @@ const fixture = () => {
     const game = new Game(world, [player, nature])
     const hut = game.spawnActor(HunterHutActor, player, [10, 10])!
     const human = game.spawnActor(HumanActor, player, [10, 16])!
-    hut.interact([human])
+    hut.recruitment.equip(human)
     const hunter = human.profession as HunterProfession
     const deer = () => game.spawnActor(DeerActor, nature, [12, 16])!
     return { game, player, nature, hut, human, hunter, deer }
@@ -51,7 +51,7 @@ test('assigns only living owned humans and equips a spear without losing an exis
     expect(human.getEquippedItem('Hands')).toBe('spear')
     expect(hunter.hutId).toBe(hut.id)
     hunter.carriedMeat = 20
-    hut.interact([human])
+    hut.recruitment.equip(human)
     expect(human.profession).toBe(hunter)
     expect(hunter.carriedMeat).toBe(20)
     const outsider = game.spawnActor(HumanActor, new HumanPlayer(), [20, 20])!
@@ -329,7 +329,7 @@ test('retaliation interrupts pursuit and delivery without losing already carried
 test('a second hunter selects a different deer while the first is pursuing its prey', () => {
     const { game, player, hut, human, hunter, deer } = fixture()
     const other = game.spawnActor(HumanActor, player, [11, 16])!
-    hut.interact([other])
+    hut.recruitment.equip(other)
     const second = other.profession as HunterProfession
     const firstDeer = deer()
     firstDeer.position = [25, 16]
@@ -345,7 +345,7 @@ test('a second hunter selects a different deer while the first is pursuing its p
 test('a move order cancels the windup and immediately makes the deer available', () => {
     const { game, player, hut, human, hunter, deer } = fixture()
     const other = game.spawnActor(HumanActor, player, [11, 16])!
-    hut.interact([other])
+    hut.recruitment.equip(other)
     const second = other.profession as HunterProfession
     const prey = deer()
 
@@ -364,7 +364,7 @@ test('a move order cancels the windup and immediately makes the deer available',
 test('a restored game resolves duplicate deer assignments before either hunter releases a spear', () => {
     const { game, player, hut, human, hunter, deer } = fixture()
     const other = game.spawnActor(HumanActor, player, [11, 16])!
-    hut.interact([other])
+    hut.recruitment.equip(other)
     const second = other.profession as HunterProfession
     const prey = deer()
     hunter.preyId = second.preyId = prey.id
@@ -388,7 +388,7 @@ test('a restored game resolves duplicate deer assignments before either hunter r
 test('one hunter harvests a carcass and leaves it empty for others', () => {
     const { game, player, hut, human, hunter, deer } = fixture()
     const other = game.spawnActor(HumanActor, player, [11, 16])!
-    hut.interact([other])
+    hut.recruitment.equip(other)
     const second = other.profession as HunterProfession
     const prey = deer()
     spyOn(Math, 'random').mockReturnValue(0)

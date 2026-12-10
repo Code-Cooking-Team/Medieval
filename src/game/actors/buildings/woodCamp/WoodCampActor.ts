@@ -1,6 +1,4 @@
-import { isHumanActor } from '+game/actors/helpers'
 import type { HumanActor } from '+game/actors/units/human/HumanActor'
-import { type Actor } from '+game/core/Actor'
 import { WoodStorageBuilding } from '+game/core/WoodStorageBuilding'
 import { ProfessionType } from '+game/professions/types'
 import { WoodcutterProfession } from '+game/professions/WoodcutterProfession'
@@ -23,25 +21,22 @@ export class WoodCampActor extends WoodStorageBuilding {
 
     public readonly workerAssignmentLabel: string = `Assign as ${ProfessionType.Woodcutter}`
 
-    public canAssignWorker(actor: Actor): actor is HumanActor {
-        return isHumanActor(actor)
-    }
-
-    public interact(actors: Actor[]) {
-        let interactionHappened = false
-        for (const actor of actors) {
-            if (this.canAssignWorker(actor)) {
-                const profession = actor.profession
-                if (profession instanceof WoodcutterProfession) {
-                    profession.setCamp(this)
-                } else {
-                    const woodcutter = new WoodcutterProfession(this.game, actor)
-                    woodcutter.setCamp(this)
-                    actor.setProfession(woodcutter)
-                }
-                interactionHappened = true
+    public readonly recruitment = {
+        destination: () => {
+            const [x, y] = this.getGlobalPositionOfLocalPoint(
+                this.blueprint.equipmentEntrance,
+            )
+            return { x, y }
+        },
+        equip: (actor: HumanActor) => {
+            const profession = actor.profession
+            if (profession instanceof WoodcutterProfession) {
+                profession.setCamp(this)
+            } else {
+                const woodcutter = new WoodcutterProfession(this.game, actor)
+                woodcutter.setCamp(this)
+                actor.setProfession(woodcutter)
             }
-        }
-        return interactionHappened
+        },
     }
 }

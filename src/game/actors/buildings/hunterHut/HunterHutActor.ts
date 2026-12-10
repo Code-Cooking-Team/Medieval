@@ -1,6 +1,4 @@
-import { isHumanActor } from '+game/actors/helpers'
 import type { HumanActor } from '+game/actors/units/human/HumanActor'
-import { type Actor } from '+game/core/Actor'
 import { BuildingActor, type BuildingActorJSON } from '+game/core/BuildingActor'
 import { HunterProfession } from '+game/professions/HunterProfession'
 import { ProfessionType } from '+game/professions/types'
@@ -42,28 +40,19 @@ export class HunterHutActor extends BuildingActor {
 
     public readonly workerAssignmentLabel: string = `Assign as ${ProfessionType.Hunter}`
 
-    public canAssignWorker(actor: Actor): actor is HumanActor {
-        return (
-            !this.isDead() &&
-            isHumanActor(actor) &&
-            actor.player === this.player &&
-            !actor.isDead()
-        )
-    }
-
-    public interact(actors: Actor[]) {
-        let assigned = false
-        for (const human of actors) {
-            if (!this.canAssignWorker(human)) continue
+    public readonly recruitment = {
+        destination: () => {
+            const [x, y] = this.getDeliveryPosition()
+            return { x, y }
+        },
+        equip: (human: HumanActor) => {
             const hunter =
                 human.profession instanceof HunterProfession
                     ? human.profession
                     : new HunterProfession(this.game, human)
             hunter.setHut(this)
             human.setProfession(hunter)
-            assigned = true
-        }
-        return assigned
+        },
     }
 
     public toJSON(): HunterHutJSON {

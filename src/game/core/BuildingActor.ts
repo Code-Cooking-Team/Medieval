@@ -1,6 +1,10 @@
 import { buildingTraitFromJSON } from '+game/actors/buildingTraits'
-import { type BuildingTrait, type BuildingTraitJSON } from '+game/actors/buildingTraits/types'
-import { type ActorBlueprint, type Position } from '+game/types'
+import {
+    type BuildingTrait,
+    type BuildingTraitJSON,
+} from '+game/actors/buildingTraits/types'
+import { type HumanActor } from '+game/actors/units/human/HumanActor'
+import { type ActorBlueprint, ActorType, type PathStep, type Position } from '+game/types'
 import { addPosition, rotatePositionOnGrind } from '+helpers/math'
 
 import { Actor, type ActorJSON } from './Actor'
@@ -8,8 +12,28 @@ import { Actor, type ActorJSON } from './Actor'
 export abstract class BuildingActor extends Actor {
     public readonly workerAssignmentLabel?: string
 
-    public canAssignWorker(_actor: Actor): boolean {
-        return false
+    public readonly recruitment?: {
+        destination: () => PathStep | undefined
+        equip: (actor: HumanActor) => void
+    }
+
+    public canAssignWorker(actor: Actor): actor is HumanActor {
+        return (
+            !!this.recruitment &&
+            !this.isDead() &&
+            actor.type === ActorType.Human &&
+            actor.player === this.player &&
+            !actor.isDead()
+        )
+    }
+
+    public override interact(actors: Actor[]) {
+        let ordered = false
+        for (const actor of actors) {
+            if (this.canAssignWorker(actor) && actor.orderProfessionFrom(this))
+                ordered = true
+        }
+        return ordered
     }
 
     public selectImportance = 1

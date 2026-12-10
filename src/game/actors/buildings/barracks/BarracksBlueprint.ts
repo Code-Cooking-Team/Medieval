@@ -24,6 +24,8 @@ export class BarracksBlueprint implements ActorBlueprint {
         ['🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢'],
     ]
 
+    public readonly armoryLanding = 1
+
     // East entrance: low ramp tread and the raised landing on the model.
     public readonly standingSurfaces: BuildingSurface[] = [
         { offset: [5, -3], height: 0.28, exits: [[6, -3]], links: [1] },

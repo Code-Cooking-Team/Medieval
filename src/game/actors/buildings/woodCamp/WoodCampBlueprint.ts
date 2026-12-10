@@ -1,5 +1,5 @@
 import { BuildingModel } from '+game/renderer/lib/BuildingModel'
-import { type ActorBlueprint } from '+game/types'
+import { type ActorBlueprint, type Position } from '+game/types'
 import { type TileCodeGrid } from '+game/world/tileCodes'
 import { loadGLTF } from '+helpers/three'
 
@@ -18,6 +18,9 @@ export class WoodCampBlueprint implements ActorBlueprint {
         ['🧱', '🧱', '🧱', '🦶🏽', '🧱', '🛖', '🧱', '🟢'],
         ['🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢', '🟢'],
     ]
+
+    // Centered on the front steps, one tile past the stockyard.
+    public readonly equipmentEntrance: Position = [5, 7]
 
     public height = 3
 

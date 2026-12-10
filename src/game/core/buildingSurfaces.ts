@@ -12,6 +12,9 @@ export interface BuildingSurface {
     group?: string
 }
 
+export const buildingSurfaceId = (actor: BuildingActor, index: number) =>
+    `building:${actor.id}:${index}`
+
 export function buildingSurfaces(actor: BuildingActor): StandingSurface[] {
     const layout = actor.blueprint.standingSurfaces
     if (!layout) return []
@@ -27,7 +30,7 @@ export function buildingSurfaces(actor: BuildingActor): StandingSurface[] {
         )[actor.rotation]!
         return [actor.position[0] + dx, actor.position[1] + dy]
     }
-    const id = (index: number) => `building:${actor.id}:${index}`
+    const id = (index: number) => buildingSurfaceId(actor, index)
     return layout.flatMap(({ offset, height, exits, joins, links, group }, index) => {
         const position = transform(offset)
         return actor.game.world.hasTile(position)

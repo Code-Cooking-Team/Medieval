@@ -1,8 +1,8 @@
 import { config } from '+config'
-import { isHumanActor } from '+game/actors/helpers'
 import type { HumanActor } from '+game/actors/units/human/HumanActor'
-import { type Actor } from '+game/core/Actor'
 import { BuildingActor } from '+game/core/BuildingActor'
+import { buildingSurfaceId } from '+game/core/buildingSurfaces'
+import { toStep } from '+game/core/StandingSurfaces'
 import { GuardianProfession } from '+game/professions/GuardianProfession'
 import { ProfessionType } from '+game/professions/types'
 import { ActorType } from '+game/types'
@@ -20,19 +20,17 @@ export class BarracksActor extends BuildingActor {
 
     public readonly workerAssignmentLabel: string = `Assign as ${ProfessionType.Guardian}`
 
-    public canAssignWorker(actor: Actor): actor is HumanActor {
-        return isHumanActor(actor)
-    }
-
-    public interact(actors: Actor[]) {
-        let interactionHappened = false
-        for (const actor of actors) {
-            if (this.canAssignWorker(actor)) {
-                const profession = new GuardianProfession(this.game, actor)
-                actor.setProfession(profession)
-                interactionHappened = true
+    public readonly recruitment = {
+        destination: () => {
+            const landing = this.game.pf.surfaces.get(
+                buildingSurfaceId(this, this.blueprint.armoryLanding),
+            )
+            return landing && toStep(landing)
+        },
+        equip: (actor: HumanActor) => {
+            if (!(actor.profession instanceof GuardianProfession)) {
+                actor.setProfession(new GuardianProfession(this.game, actor))
             }
-        }
-        return interactionHappened
+        },
     }
 }

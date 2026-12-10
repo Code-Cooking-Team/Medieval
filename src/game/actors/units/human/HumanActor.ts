@@ -1,6 +1,7 @@
 import { config } from '+config/config'
+import { PICKUP_TICKS } from '+game/const'
 import { type Actor } from '+game/core/Actor'
-import { type BuildingActor } from '+game/core/BuildingActor'
+import { BuildingActor } from '+game/core/BuildingActor'
 import { WalkableActor, type WalkableActorJSON } from '+game/core/WalkableActor'
 import { professionByType } from '+game/professions'
 import { type Profession, type ProfessionJSON } from '+game/professions/Profession'
@@ -14,6 +15,10 @@ import { type Equipment, type EquipmentSlot, type ItemId, items } from './equipm
 type HumanAction =
     'attack' | 'chop' | 'build' | 'aimSpear' | 'throw' | 'pickup' | 'dropWood'
 
+function matchesStep(a: PathStep, b: PathStep) {
+    return a.x === b.x && a.y === b.y && a.surface === b.surface
+}
+
 export class HumanActor extends WalkableActor {
     public type = ActorType.Human
     public maxHp = config.human.hp
@@ -22,9 +27,11 @@ export class HumanActor extends WalkableActor {
     public profession?: Profession
     public target?: Actor
     public home?: BuildingActor
+    private recruitmentOrder?: { buildingId: string; pickupTicks?: number }
 
     public tick(): void {
         super.tick()
+        if (this.updateRecruitment()) return
 
         if (this.profession?.controlsCombat) {
             void this.profession.tick()
@@ -36,6 +43,80 @@ export class HumanActor extends WalkableActor {
         } else {
             this.walkAround()
         }
+    }
+
+    public override death() {
+        this.cancelRecruitment()
+        super.death()
+    }
+
+    public orderProfessionFrom(building: BuildingActor) {
+        if (!building.canAssignWorker(this) || !building.recruitment) return false
+        if (this.recruitmentOrder?.buildingId === building.id) return true
+        this.profession?.onMoveOrder?.()
+        this.cancelResourceAction()
+        this.target = undefined
+        this.cancelPath()
+        this.recruitmentOrder = { buildingId: building.id }
+        return true
+    }
+
+    private cancelRecruitment() {
+        if (!this.recruitmentOrder) return
+        this.recruitmentOrder = undefined
+        this.cancelResourceAction()
+        this.cancelPath()
+    }
+
+    private updateRecruitment() {
+        const order = this.recruitmentOrder
+        if (!order) return false
+        const building = this.game.getActorById(order.buildingId)
+        if (!(building instanceof BuildingActor) || !building.canAssignWorker(this)) {
+            this.cancelRecruitment()
+            return false
+        }
+        const recruitment = building.recruitment
+        const destination = recruitment?.destination()
+        if (
+            !recruitment ||
+            !destination ||
+            (!destination.surface &&
+                !this.game.pf.canStandOnGround([destination.x, destination.y]))
+        ) {
+            this.cancelRecruitment()
+            return false
+        }
+
+        if (matchesStep(this.standingPosition, destination)) {
+            if (order.pickupTicks === undefined) {
+                order.pickupTicks = PICKUP_TICKS
+                // Face the doorway from the entrance step or landing.
+                this.recordAction('pickup', building.position)
+            } else if (--order.pickupTicks === 0) {
+                this.cancelRecruitment()
+                recruitment.equip(this)
+            }
+            return true
+        }
+
+        if (order.pickupTicks !== undefined) {
+            order.pickupTicks = undefined
+            this.cancelResourceAction()
+        }
+        const end = this.path.at(-1)
+        if (end && !matchesStep(end, destination)) this.cancelPath()
+        if (this.hasPath()) this.move()
+        if (
+            !this.hasPath() &&
+            !this.isFindingPath &&
+            !matchesStep(this.standingPosition, destination)
+        ) {
+            void super.setPathTo(destination).then((path) => {
+                if (!path && this.recruitmentOrder === order) this.cancelRecruitment()
+            })
+        }
+        return true
     }
 
     public recordAction(kind: HumanAction, target: Position) {
@@ -57,6 +138,7 @@ export class HumanActor extends WalkableActor {
     }
 
     public setProfession(profession: Profession) {
+        this.cancelRecruitment()
         if (
             this.profession &&
             (this.profession.type === ProfessionType.Builder ||
@@ -94,6 +176,7 @@ export class HumanActor extends WalkableActor {
     }
 
     public setTarget(target: Actor) {
+        this.cancelRecruitment()
         this.target = target
     }
 
@@ -115,6 +198,7 @@ export class HumanActor extends WalkableActor {
     }
 
     public orderMoveTo(position: Position | PathStep) {
+        this.cancelRecruitment()
         this.cancelResourceAction()
         this.profession?.onMoveOrder?.()
         return super.orderMoveTo(position)
@@ -141,10 +225,16 @@ export class HumanActor extends WalkableActor {
             ...json,
             equipment: { ...this.equipment },
             profession: this.profession?.toJSON(),
+            recruitmentBuildingId: this.recruitmentOrder?.buildingId,
         }
     }
 
-    public fromJSON({ profession, equipment, ...json }: HumanActorJSON) {
+    public fromJSON({
+        profession,
+        equipment,
+        recruitmentBuildingId,
+        ...json
+    }: HumanActorJSON) {
         super.fromJSON(json)
         this.equipment = { Hands: null, Armor: null }
 
@@ -166,6 +256,9 @@ export class HumanActor extends WalkableActor {
                 this.equip('Armor', armor)
             }
         }
+        this.recruitmentOrder = recruitmentBuildingId
+            ? { buildingId: recruitmentBuildingId }
+            : undefined
     }
 
     private cancelProfession() {
@@ -212,4 +305,5 @@ export class HumanActor extends WalkableActor {
 export interface HumanActorJSON extends WalkableActorJSON {
     equipment?: Equipment
     profession?: ProfessionJSON
+    recruitmentBuildingId?: string
 }

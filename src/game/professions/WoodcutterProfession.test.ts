@@ -23,7 +23,7 @@ function fixture() {
     const camp = game.spawnActor(WoodCampActor, player, [8, 15])!
     const worker = (position: Position) => {
         const actor = game.spawnActor(HumanActor, player, position)!
-        camp.interact([actor])
+        camp.recruitment.equip(actor)
         return actor
     }
     const tree = (position: Position) => {
