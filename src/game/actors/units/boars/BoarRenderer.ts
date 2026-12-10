@@ -4,7 +4,14 @@ import { WalkableActorRenderer } from '+game/renderer/lib/WalkableActorRenderer'
 import { ActorType, type ClockInfo } from '+game/types'
 import { type Tile } from '+game/world/Tile'
 
-import { Bone, MathUtils, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three'
+import {
+    Bone,
+    MathUtils,
+    MeshStandardMaterial,
+    type Object3D,
+    Skeleton,
+    SkinnedMesh,
+} from 'three'
 
 import { type BoarActor } from './BoarActor'
 import { createBoarGeometry } from './boarGeometry'
@@ -73,6 +80,25 @@ export class BoarRenderer extends WalkableActorRenderer<BoarActor> {
         })
 
         return { group, interactionShape }
+    }
+
+    protected override poseCorpse(actor: BoarActor, model: Object3D, progress: number) {
+        const gait = this.gaits.get(actor)
+        if (!gait) return
+        const stumble = MathUtils.smoothstep(progress, 0, 0.26)
+        const fall = MathUtils.smoothstep(progress, 0.23, 0.87)
+        const side = actor.seed % 2 < 1 ? -1 : 1
+        model.rotation.set(0.35 * stumble * (1 - fall), 0, ((side * Math.PI) / 2) * fall)
+        model.position.set(side * 0.18 * fall, 0.34 * fall, 0.19 * stumble)
+        model.position.multiplyScalar(config.renderer.tileSize)
+        const [body, ...legs] = gait.skeleton.bones
+        body!.position.y = 0
+        body!.rotation.z = 0
+        for (const [index, leg] of legs.entries()) {
+            const pivot = this.model.legPivots[index]!
+            leg.position.copy(pivot)
+            leg.rotation.x = (pivot.z > 0 ? 0.65 : -0.36) * fall
+        }
     }
 
     protected updatePosition(clockInfo: ClockInfo) {

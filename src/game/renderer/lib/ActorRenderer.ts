@@ -177,10 +177,19 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
     }
 
     private handleActorRemoved = ({ data: actor }: { data: Actor }) => {
-        if (actor.type === this.actorType) this.onRemoveActor(actor as TActor)
+        if (actor.type === this.actorType) this.onActorRemoved(actor as TActor)
     }
 
-    private onAddActor(actor: TActor) {
+    protected onActorRemoved(actor: TActor) {
+        this.onRemoveActor(actor)
+    }
+
+    protected getActorGroup(actor: TActor) {
+        return this.actorGroupMap.get(actor)
+    }
+
+    protected onAddActor(actor: TActor) {
+        if (this.getActorGroup(actor)) return
         const tile = this.game.world.getTile(actor.position)
 
         const { group, interactionShape } = this.createActorModel(actor, tile)
@@ -190,19 +199,37 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
         this.group.add(group)
     }
 
-    protected onRemoveActor(actor: TActor) {
-        const group = this.actorGroupMap.get(actor)
-
-        if (!group) {
-            throw new Error(`[ActorRenderer] Unable to remove actor ${actor.id}`)
-        }
-
-        for (const [shape, owner] of this.actorInteractionShapeMap) {
-            if (owner === actor) {
-                this.actorInteractionShapeMap.delete(shape)
-                break
+    protected detachActorUI(actor: TActor, group: Group) {
+        for (const child of group.children.slice()) {
+            if (
+                child instanceof Mesh &&
+                this.actorInteractionShapeMap.get(child) === actor
+            ) {
+                this.actorInteractionShapeMap.delete(child)
+                child.removeFromParent()
+                child.geometry.dispose()
+                ;(child.material as MeshBasicMaterial).dispose()
+                for (const marker of child.children) {
+                    if (marker instanceof LineSegments) {
+                        marker.geometry.dispose()
+                        ;(marker.material as LineBasicMaterial).dispose()
+                    }
+                }
+            } else if (
+                child instanceof Sprite &&
+                (child.name === 'hp' || child.name === 'hpBg')
+            ) {
+                child.removeFromParent()
+                if (child.name === 'hp') child.material.dispose()
             }
         }
+    }
+
+    protected onRemoveActor(actor: TActor) {
+        const group = this.getActorGroup(actor)
+        if (!group) return
+
+        this.detachActorUI(actor, group)
         const localLight = this.localLights.get(group)
         if (localLight) {
             localLight.light.removeFromParent()
@@ -241,9 +268,9 @@ export abstract class ActorRenderer<TActor extends Actor> extends BasicRenderer 
 
         interactionShape.userData = { actor }
 
-        const ring = new EdgesGeometry(
-            new CircleGeometry((width + height / 2.2) / 2.2, 64),
-        )
+        const circle = new CircleGeometry((width + height / 2.2) / 2.2, 64)
+        const ring = new EdgesGeometry(circle)
+        circle.dispose()
         ring.rotateX(Math.PI / 2)
 
         const interactionSelect = new LineSegments(

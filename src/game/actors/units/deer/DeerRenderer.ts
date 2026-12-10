@@ -8,6 +8,7 @@ import {
     Bone,
     MathUtils,
     MeshStandardMaterial,
+    type Object3D,
     Quaternion,
     Skeleton,
     SkinnedMesh,
@@ -94,6 +95,26 @@ export class DeerRenderer extends WalkableActorRenderer<DeerActor> {
             grazing: 0,
         })
         return { group, interactionShape }
+    }
+
+    protected override poseCorpse(actor: DeerActor, model: Object3D, progress: number) {
+        const pose = this.poses.get(actor)
+        if (!pose) return
+        const rear = MathUtils.smoothstep(progress, 0, 0.33)
+        const fall = MathUtils.smoothstep(progress, 0.36, 0.95)
+        const lift = rear * (1 - fall)
+        const side = actor.seed % 2 < 1 ? -1 : 1
+        model.rotation.set(-0.74 * lift, 0, ((side * Math.PI) / 2) * fall)
+        model.position.set(side * 0.24 * fall, 0.32 * lift + 0.23 * fall, -0.13 * rear)
+        model.position.multiplyScalar(config.renderer.tileSize)
+        pose.body.position.y = 0
+        pose.neck.rotation.x = -0.18 * lift + 0.34 * fall
+        for (const [index, leg] of pose.legs.entries()) {
+            const pivot = this.model.legPivots[index]!
+            leg.position.copy(pivot)
+            leg.rotation.x =
+                pivot.z > 0 ? -0.75 * lift + 0.3 * fall : 0.2 * lift - 0.32 * fall
+        }
     }
 
     protected updateRotation({ deltaTime }: ClockInfo) {

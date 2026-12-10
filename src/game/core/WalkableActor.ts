@@ -8,6 +8,10 @@ export abstract class WalkableActor extends Actor {
     public path: Path = []
     public surface?: string
 
+    public override death() {
+        this.game.leaveCorpse(this)
+    }
+
     public get standingPosition(): PathStep {
         return { x: this.position[0], y: this.position[1], surface: this.surface }
     }

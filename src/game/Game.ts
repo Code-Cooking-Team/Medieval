@@ -24,7 +24,14 @@ import type { HumanActor } from './actors/units/human/HumanActor'
 import { type Actor, type ActorClass, type ActorJSON } from './core/Actor'
 import { type BuildingActor } from './core/BuildingActor'
 import { buildingSurfaces } from './core/buildingSurfaces'
+import {
+    type Corpse,
+    type CorpseJSON,
+    corpseLifetimeMs,
+    meatFromCorpse,
+} from './core/Corpse'
 import { Pathfinding } from './core/Pathfinding'
+import type { WalkableActor } from './core/WalkableActor'
 import type { WoodStorageBuilding } from './core/WoodStorageBuilding'
 import { playerFromJSON } from './player'
 import { HumanPlayer } from './player/HumanPlayer'
@@ -55,6 +62,7 @@ const occupiesBuildingSpace = (TileClass: TileClass) =>
 export class Game {
     public pf: Pathfinding
     public actors: Actor[] = []
+    public readonly corpses = new Map<string, Corpse>()
     public readonly projectiles = new Projectiles()
     public readonly wildlife?: WildlifePopulation
     loop: any
@@ -65,6 +73,7 @@ export class Game {
         timeChanged: undefined
         actorAdded: Actor
         actorRemoved: Actor
+        corpseRemoved: Corpse
         treeDamaged: TreeActor
         equipmentChanged: HumanActor
         woodStockChanged: WoodStorageBuilding
@@ -138,15 +147,23 @@ export class Game {
             }
             if (meals > 0) this.consumeMealMeat(meals)
         }
+        for (const [id, corpse] of this.corpses) {
+            corpse.ageMs += Math.max(0, deltaMs)
+            if (corpse.ageMs < corpseLifetimeMs) continue
+            this.corpses.delete(id)
+            void this.emitter.emit('corpseRemoved', corpse)
+        }
         this.projectiles.tick(
             deltaMs,
             (actor) => !actor.isDead() && this.getActorById(actor.id) === actor,
         )
         this.pf.tick()
         this.wildlife?.tick(deltaMs)
-        this.actors.forEach((actor) => {
+        // Combat can remove a unit while other actors still have this tick to run.
+        for (const actor of [...this.actors]) {
+            if (actor.isDead() && isWalkableActor(actor)) continue
             actor.tick()
-        })
+        }
         this.emitter.emit('tick')
     }
 
@@ -174,6 +191,20 @@ export class Game {
         this.pf.update()
         this.registerBuildingSurfaces(actor)
         this.emitter.emit('actorAdded', actor)
+    }
+
+    public leaveCorpse(actor: WalkableActor) {
+        if (!this.actors.includes(actor)) return
+        const height =
+            this.pf.surfaces.height(actor.standingPosition) ??
+            this.world.getTile(actor.position).height
+        this.corpses.set(actor.id, {
+            actor,
+            height,
+            ageMs: 0,
+            meat: meatFromCorpse(actor.type),
+        })
+        this.removeActor(actor)
     }
 
     public removeActor(actor: Actor): void {
@@ -209,13 +240,14 @@ export class Game {
         this.pf.update()
         this.resolveUnsupportedUnits()
         for (const player of this.players) {
-            if (player instanceof HumanPlayer && player.selectedActors.includes(actor)) {
-                if (player.constructionBuilders.includes(actor as HumanActor)) {
-                    player.constructionBuilders = player.constructionBuilders.filter(
-                        (builder) => builder !== actor,
-                    )
-                    if (!player.constructionBuilders.length) player.unselectBuilding()
-                }
+            if (!(player instanceof HumanPlayer)) continue
+            if (player.constructionBuilders.includes(actor as HumanActor)) {
+                player.constructionBuilders = player.constructionBuilders.filter(
+                    (builder) => builder !== actor,
+                )
+                if (!player.constructionBuilders.length) player.unselectBuilding()
+            }
+            if (player.selectedActors.includes(actor)) {
                 player.selectActors(
                     player.selectedActors.filter((selected) => selected !== actor),
                 )
@@ -682,6 +714,12 @@ export class Game {
             buildingTerrainOwners: true,
             players: this.players.map((player) => player.toJSON()),
             actors: this.actors.map((actor) => actor.toJSON()),
+            corpses: this.corpses.size
+                ? Array.from(this.corpses.values(), ({ actor, ...corpse }) => ({
+                      ...corpse,
+                      actor: actor.toJSON(),
+                  }))
+                : undefined,
         }
     }
 
@@ -713,6 +751,18 @@ export class Game {
         if (!json.buildingTerrainOwners) game.assignLegacyBuildingTerrainOwners()
         game.actors.forEach((actor) => game.registerBuildingSurfaces(actor))
         game.resolveUnsupportedUnits()
+        for (const { actor: saved, ...corpse } of json.corpses ?? []) {
+            const player = players.find(({ id }) => id === saved.playerId)
+            if (
+                !player ||
+                !world.hasTile(saved.position) ||
+                corpse.ageMs >= corpseLifetimeMs
+            )
+                continue
+            const actor = actorFromJSON(saved, game, player)
+            if (isWalkableActor(actor) && actor.isDead())
+                game.corpses.set(actor.id, { ...corpse, actor })
+        }
 
         return game
     }
@@ -757,6 +807,7 @@ export class Game {
 
 export interface GameJSON {
     world: WordJSON
+    corpses?: CorpseJSON[]
     timeOfDay?: number
     wildlife?: WildlifeJSON
     constructionTerrainDeferred?: true

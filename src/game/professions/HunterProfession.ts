@@ -1,7 +1,10 @@
 import type { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
 import { DeerActor } from '+game/actors/units/deer/DeerActor'
 import { type HumanActor } from '+game/actors/units/human/HumanActor'
+import { PICKUP_TICKS } from '+game/const'
 import { type Actor } from '+game/core/Actor'
+import { type Corpse, corpseFallMs } from '+game/core/Corpse'
+import { MAX_STEP_HEIGHT } from '+game/core/StandingSurfaces'
 import { WalkableActor } from '+game/core/WalkableActor'
 import { ActorType, type Path, type Position } from '+game/types'
 import { distanceBetweenPoints, isSamePosition } from '+helpers/math'
@@ -31,7 +34,13 @@ function hitChance(distance: number, heightAdvantage: number) {
     return Math.max(0.05, Math.min(0.95, baseChance + heightBonus))
 }
 const retryTicks = 8
-const meatYield = { [ActorType.Deer]: 20, [ActorType.Boar]: 30 }
+const harvestOffsets: Position[] = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+]
 
 type Route = { targetId: string; destination: Position; path: Path; revision: number }
 
@@ -42,6 +51,8 @@ export class HunterProfession extends Profession {
     public hutId?: string
     public preyId?: string
     public carriedMeat = 0
+    private corpseId?: string
+    private pickupTicks?: number
     private route?: Route
     private retryIn = 0
     private inFlight = false
@@ -65,6 +76,7 @@ export class HunterProfession extends Profession {
         this.route = undefined
         this.retryIn = 0
         this.cancelThrow()
+        this.cancelHarvest()
     }
 
     public getAttackDamage() {
@@ -78,6 +90,7 @@ export class HunterProfession extends Profession {
         // Retaliation interrupts both hunting and delivery without discarding meat.
         if (this.actor.target) {
             this.preyId = undefined
+            this.cancelHarvest()
             this.retryIn = 0
             const target = this.actor.target
             if (this.isLive(target)) this.pursue(target)
@@ -103,6 +116,7 @@ export class HunterProfession extends Profession {
         if (this.carriedMeat > 0) {
             this.preyId = undefined
             this.cancelThrow()
+            this.cancelHarvest()
             this.deliver()
             return
         }
@@ -110,11 +124,21 @@ export class HunterProfession extends Profession {
             this.preyId = undefined
             this.route = undefined
             this.cancelThrow()
+            this.cancelHarvest()
             this.retryIn = retryTicks
             return
         }
 
         let prey = this.preyId ? this.game.getActorById(this.preyId) : undefined
+        if (
+            !this.inFlight &&
+            (this.corpseId || !prey || prey.isDead()) &&
+            this.harvest()
+        ) {
+            this.preyId = undefined
+            this.cancelThrow()
+            return
+        }
         const restoredReservations =
             this.checkRestoredPrey && prey ? this.reservedPrey() : undefined
         const restoredConflict = prey && restoredReservations?.has(prey.id)
@@ -279,14 +303,101 @@ export class HunterProfession extends Profession {
         )
         if (dealt <= 0 || !victim.isDead() || this.actor.profession !== this) return
 
-        if (
-            !this.actor.isDead() &&
-            (victim.type === ActorType.Deer || victim.type === ActorType.Boar)
-        ) {
-            this.carriedMeat += meatYield[victim.type]
+        if (!this.actor.isDead() && this.game.corpses.get(victim.id)?.meat) {
+            this.corpseId = victim.id
+            this.retryIn = 0
         }
         if (this.preyId === victim.id) this.preyId = undefined
         if (this.actor.target === victim) this.actor.target = undefined
+    }
+
+    private harvest() {
+        let corpse = this.corpseId ? this.game.corpses.get(this.corpseId) : undefined
+        if (!corpse?.meat) {
+            this.cancelHarvest()
+            if (!this.game.corpses.size) return false
+        } else if (
+            this.route &&
+            this.routeIsCurrent(corpse.actor, this.route.destination)
+        ) {
+            return this.harvestAlongRoute(corpse)
+        }
+        this.pickupTicks = undefined
+        this.actor.cancelResourceAction()
+        const carcasses = Array.from(this.game.corpses.values()).filter(
+            (item) => item.meat > 0,
+        )
+        if (!carcasses.length) return false
+        const reserved = new Set<string>()
+        for (const actor of this.game.findActorsByType(ActorType.Human) as HumanActor[]) {
+            const job = actor.profession
+            if (job instanceof HunterProfession && job !== this && job.corpseId)
+                reserved.add(job.corpseId)
+        }
+        const available = carcasses.filter(({ actor }) => !reserved.has(actor.id))
+        const ordered = corpse?.meat
+            ? [corpse, ...available.filter((item) => item !== corpse)]
+            : available
+        const route = this.game.pf.findRoute(
+            this.actor.position,
+            ordered.map((item) => ({
+                target: item,
+                positions: harvestOffsets
+                    .map(([dx, dy]): Position => [
+                        item.actor.position[0] + dx,
+                        item.actor.position[1] + dy,
+                    ])
+                    .filter((position) => {
+                        const tile = this.game.world.hasTile(position)
+                        return (
+                            tile && Math.abs(tile.height - item.height) <= MAX_STEP_HEIGHT
+                        )
+                    }),
+            })),
+        )
+        if (!route) {
+            this.cancelHarvest()
+            return false
+        }
+        corpse = route.target
+        if (corpse.actor.id !== this.corpseId) this.cancelHarvest()
+        this.corpseId = corpse.actor.id
+        const last = route.path.at(-1)
+        this.setRoute(
+            corpse.actor,
+            last ? [last.x, last.y] : this.actor.position,
+            route.path,
+        )
+        return this.harvestAlongRoute(corpse)
+    }
+
+    private harvestAlongRoute(corpse: Corpse) {
+        const route = this.route!
+        if (!isSamePosition(this.actor.position, route.destination)) {
+            if (this.moveAlongRoute()) return true
+            this.cancelHarvest()
+            return false
+        }
+        if (corpse.ageMs < corpseFallMs) return true
+        if (this.pickupTicks === undefined) {
+            this.pickupTicks = PICKUP_TICKS
+            this.actor.recordAction('pickup', corpse.actor.position)
+            return true
+        }
+        if (--this.pickupTicks > 0) return true
+
+        this.carriedMeat += corpse.meat
+        corpse.meat = 0
+        this.cancelHarvest()
+        return true
+    }
+
+    private cancelHarvest() {
+        if (this.corpseId && this.route?.targetId === this.corpseId)
+            this.route = undefined
+        this.corpseId = undefined
+        this.pickupTicks = undefined
+        this.actor.cancelResourceAction()
     }
 
     private standingHeight(actor: Actor) {

@@ -2,6 +2,7 @@ import { config } from '+config'
 import { type TreeActor } from '+game/actors/flora/tree/TreeActor'
 import { hasWoodStorage } from '+game/actors/helpers'
 import { type HumanActor } from '+game/actors/units/human/HumanActor'
+import { PICKUP_TICKS } from '+game/const'
 import { MachineInterpreter } from '+game/core/machine/Machine'
 import type { WoodStorageBuilding } from '+game/core/WoodStorageBuilding'
 import { type Game } from '+game/Game'
@@ -29,6 +30,7 @@ export class WoodcutterProfession extends Profession {
     public treeId?: string
     public campId?: string
     private collectedTreeHP = 0
+    private unloadTicks?: number
     private movingByOrder = false
     private checkRestoredTree = false
 
@@ -88,6 +90,15 @@ export class WoodcutterProfession extends Profession {
     public async tick() {
         super.tick()
         const camp = this.getCamp()
+        if (
+            this.unloadTicks !== undefined &&
+            (!camp ||
+                !camp.getFreeWoodStorage() ||
+                this.actor.isFindingPath ||
+                this.hasPath() ||
+                !this.nearCamp())
+        )
+            this.cancelUnload()
         const tree = this.getTree()
         if (
             !tree ||
@@ -115,6 +126,7 @@ export class WoodcutterProfession extends Profession {
     }
 
     public onMoveOrder() {
+        this.cancelUnload()
         this.actor.cancelPath()
         this.treeId = undefined
         this.movingByOrder = true
@@ -122,11 +134,13 @@ export class WoodcutterProfession extends Profession {
 
     public reset() {
         super.reset()
+        this.cancelUnload()
         this.machine.reset()
     }
 
     public setCamp(camp: WoodStorageBuilding) {
         if (this.campId === camp.id) return
+        this.cancelUnload()
         this.campId = camp.id
         this.movingByOrder = false
         this.actor.cancelPath()
@@ -173,6 +187,7 @@ export class WoodcutterProfession extends Profession {
         ...json
     }: WoodcutterProfessionJSON) {
         super.fromJSON(json)
+        this.cancelUnload()
 
         this.machine.setState(machineState)
 
@@ -273,10 +288,22 @@ export class WoodcutterProfession extends Profession {
 
     private gatherWood() {
         const camp = this.getCamp()
-        if (!camp || camp.isDead()) return
+        if (!camp) return
+        if (this.unloadTicks === undefined) {
+            this.unloadTicks = PICKUP_TICKS
+            this.actor.recordAction('dropWood', camp.position)
+            return
+        }
+        if (this.unloadTicks > 0 && --this.unloadTicks > 0) return
 
         const amount = Math.min(this.collectedTreeHP, config.woodcutter.gatheringSpeed)
         this.collectedTreeHP -= camp.collectTree(amount)
+        if (!this.hasWood || !camp.getFreeWoodStorage()) this.cancelUnload()
+    }
+
+    private cancelUnload() {
+        this.unloadTicks = undefined
+        this.actor.cancelResourceAction()
     }
 
     private hasPath() {

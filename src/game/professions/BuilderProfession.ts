@@ -1,6 +1,7 @@
 import type { ConstructionSiteActor } from '+game/actors/buildings/construction/ConstructionSiteActor'
 import { hasWoodStorage, isHumanActor } from '+game/actors/helpers'
 import type { ItemId } from '+game/actors/units/human/equipment'
+import { PICKUP_TICKS } from '+game/const'
 import type { WoodStorageBuilding } from '+game/core/WoodStorageBuilding'
 import { ActorType, type Path, type Position } from '+game/types'
 
@@ -19,6 +20,7 @@ type Job = {
     work?: { position: Position; target: Position }
     path: Path
     tileRevision: number
+    handlingTicks?: number
 }
 
 export class BuilderProfession extends Profession {
@@ -34,13 +36,13 @@ export class BuilderProfession extends Profession {
     public enqueue(siteId: string) {
         this.queue.push(siteId)
         this.retryIn = 0
-        if (!this.job?.site) this.job = undefined
+        if (!this.job?.site) this.cancelJob()
     }
 
     public removeSite(siteId: string) {
         this.queue = this.queue.filter((id) => id !== siteId)
         if (this.activeSiteId === siteId) this.activeSiteId = undefined
-        if (this.job?.site?.id === siteId) this.job = undefined
+        if (this.job?.site?.id === siteId) this.cancelJob()
         this.retryIn = 0
     }
 
@@ -55,15 +57,24 @@ export class BuilderProfession extends Profession {
 
     public reset() {
         super.reset()
-        this.job = undefined
+        this.cancelJob()
         this.retryIn = 0
+    }
+
+    public onMoveOrder() {
+        this.cancelJob()
+    }
+
+    private cancelJob() {
+        this.job = undefined
+        this.actor.cancelResourceAction()
     }
 
     public async tick() {
         super.tick()
 
         if (this.actor.isFindingPath || this.actor.hasPath()) {
-            this.job = undefined
+            this.cancelJob()
             if (!this.actor.isFindingPath) this.actor.move()
             return
         }
@@ -73,8 +84,11 @@ export class BuilderProfession extends Profession {
             return
         }
 
-        if (this.job && !this.isCurrent(this.job)) this.job = undefined
-        if (this.actor.surface) return
+        if (this.job && !this.isCurrent(this.job)) this.cancelJob()
+        if (this.actor.surface) {
+            this.cancelJob()
+            return
+        }
         const job = (this.job ??= this.planJob())
         if (!job) {
             if (this.queue.length || this.carriedWood) this.retryIn = retryTicks
@@ -96,13 +110,24 @@ export class BuilderProfession extends Profession {
             return
         }
 
-        this.job = undefined
-        if (camp && site) {
-            const amount = Math.min(carryCapacity - this.carriedWood, site.remainingWood)
-            this.carriedWood += camp.withdrawWood(amount)
-        } else if (camp) {
-            this.carriedWood -= camp.collectTree(this.carriedWood)
+        if (camp) {
+            if (job.handlingTicks === undefined) {
+                job.handlingTicks = PICKUP_TICKS
+                this.actor.recordAction(site ? 'pickup' : 'dropWood', camp.position)
+                return
+            }
+            if (--job.handlingTicks > 0) return
+            if (site) {
+                const amount = Math.min(
+                    carryCapacity - this.carriedWood,
+                    site.remainingWood,
+                )
+                this.carriedWood += camp.withdrawWood(amount)
+            } else {
+                this.carriedWood -= camp.collectTree(this.carriedWood)
+            }
         }
+        this.cancelJob()
     }
 
     private planJob(): Job | undefined {

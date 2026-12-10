@@ -11,7 +11,8 @@ import { random } from '+helpers/random'
 
 import { type Equipment, type EquipmentSlot, type ItemId, items } from './equipment'
 
-type HumanAction = 'attack' | 'chop' | 'build' | 'aimSpear' | 'throw'
+type HumanAction =
+    'attack' | 'chop' | 'build' | 'aimSpear' | 'throw' | 'pickup' | 'dropWood'
 
 export class HumanActor extends WalkableActor {
     public type = ActorType.Human
@@ -46,6 +47,11 @@ export class HumanActor extends WalkableActor {
         }
     }
 
+    public cancelResourceAction() {
+        if (this.lastAction?.kind === 'pickup' || this.lastAction?.kind === 'dropWood')
+            this.lastAction = undefined
+    }
+
     public setHome(home: BuildingActor) {
         this.home = home
     }
@@ -58,8 +64,10 @@ export class HumanActor extends WalkableActor {
         ) {
             this.cancelPath()
         }
-        if (this.profession !== profession && this.lastAction?.kind === 'aimSpear')
-            this.lastAction = undefined
+        if (this.profession !== profession) {
+            this.cancelResourceAction()
+            if (this.lastAction?.kind === 'aimSpear') this.lastAction = undefined
+        }
         this.profession = profession
         this.selectImportance = profession.selectImportance
         this.equip('Hands', profession.defaultHeldItem)
@@ -107,6 +115,7 @@ export class HumanActor extends WalkableActor {
     }
 
     public orderMoveTo(position: Position | PathStep) {
+        this.cancelResourceAction()
         this.profession?.onMoveOrder?.()
         return super.orderMoveTo(position)
     }

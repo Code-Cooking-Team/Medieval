@@ -1,5 +1,5 @@
 import { config } from '+config'
-import { ACTOR_MODEL_OBJECT3D_NAME } from '+game/const'
+import { ACTOR_MODEL_OBJECT3D_NAME, PICKUP_TICKS } from '+game/const'
 import { BuilderProfession } from '+game/professions/BuilderProfession'
 import { spearWindupTicks } from '+game/professions/HunterProfession'
 import { type Profession } from '+game/professions/Profession'
@@ -19,13 +19,16 @@ import {
     AnimationMixer,
     LoopOnce,
     LoopRepeat,
+    type Material,
     MathUtils,
+    Mesh,
     MeshStandardMaterial,
     type Object3D,
     PropertyBinding,
     Quaternion,
     QuaternionKeyframeTrack,
-    type SkinnedMesh,
+    SkinnedMesh,
+    Texture,
     Vector3,
 } from 'three'
 
@@ -34,6 +37,7 @@ import { type EquipmentSlot, type ItemId } from './equipment'
 import { carriedLogModel, equipmentModels } from './equipmentModels'
 import { type HumanActor } from './HumanActor'
 import humanModelUrl from './models/human.gltf'
+import { collapseClip, pickupClip } from './pickupAndFallClips'
 import {
     humanMotionTransitionTime,
     prepareHumanAnimations,
@@ -53,6 +57,9 @@ interface HumanLocomotion {
     swordAttack?: AnimationAction
     chop: AnimationAction
     build: AnimationAction
+    pickup: AnimationAction
+    collapse: AnimationAction
+    falling?: boolean
     lastAction: HumanActor['lastAction']
     handVisual: EquipmentVisual
     carryPose: ReturnType<typeof bindCarryPose>
@@ -125,6 +132,9 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
     }
 
     protected onRemoveActor(actor: HumanActor) {
+        const model = this.getActorGroup(actor)?.getObjectByName(
+            ACTOR_MODEL_OBJECT3D_NAME,
+        )
         super.onRemoveActor(actor)
         const animation = this.locomotion.get(actor)
         if (animation) {
@@ -133,13 +143,61 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
             mixer.uncacheRoot(mixer.getRoot())
             this.locomotion.delete(actor)
         }
+        if (model) this.disposeHumanModel(model)
+    }
+
+    private disposeHumanModel(model: Object3D) {
+        for (const { model: attachment } of this.attachments.get(model)?.values() ?? []) {
+            attachment?.removeFromParent()
+        }
+        const materials = new Set<Material>()
+        const textures = new Set<Texture>()
+        model.traverse((object) => {
+            if (!(object instanceof Mesh)) return
+            object.geometry.dispose()
+            if (object instanceof SkinnedMesh) object.skeleton.dispose()
+            for (const material of Array.isArray(object.material)
+                ? object.material
+                : [object.material]) {
+                materials.add(material)
+                for (const value of Object.values(material)) {
+                    if (value instanceof Texture) textures.add(value)
+                }
+            }
+        })
+        for (const material of materials) material.dispose()
+        for (const texture of textures) texture.dispose()
+    }
+
+    protected override poseCorpse(actor: HumanActor, model: Object3D, progress: number) {
+        const animation = this.locomotion.get(actor)
+        if (animation) {
+            if (!animation.falling) {
+                animation.mixer.stopAllAction()
+                animation.idle.reset().setEffectiveWeight(1).play()
+                animation.collapse.reset().play()
+                animation.falling = true
+                animation.handVisual = null
+                this.updateEquipment(actor, model)
+            }
+            animation.mixer.setTime(progress)
+        }
+        const retreat = MathUtils.smoothstep(progress, 0, 0.28)
+        const fall = MathUtils.smoothstep(progress, 0.55, 0.96)
+        model.position.set(0, 0.025 + 0.23 * fall, -0.48 * retreat + 0.1 * fall)
+        model.position.multiplyScalar(config.renderer.tileSize)
+        model.rotation.x = 1.54 * fall
+        model.rotation.z = (actor.seed % 2 < 1 ? -0.14 : 0.14) * fall
     }
 
     public createActorModel(actor: HumanActor, tile: Tile) {
         const { group, interactionShape } = super.createActorModel(actor, tile)
 
         loadRawGLTF(humanModelUrl).then((gltf) => {
-            if (this.actorGroupMap.get(actor) !== group) return
+            if (this.getActorGroup(actor) !== group) {
+                this.disposeHumanModel(gltf.scene)
+                return
+            }
 
             const [idleClip, walkClip, chopClip] = prepareHumanAnimations(gltf.animations)
             if (idleClip && walkClip) {
@@ -162,6 +220,8 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                           .setLoop(LoopOnce, 1)
                           .setEffectiveTimeScale(1.15)
                     : build
+                const collapse = mixer.clipAction(collapseClip).setLoop(LoopOnce, 1)
+                collapse.clampWhenFinished = true
                 mixer.update(0)
 
                 const { x, z } = group.position
@@ -175,6 +235,8 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                     swordAttack,
                     chop,
                     build,
+                    collapse,
+                    pickup: mixer.clipAction(pickupClip).setLoop(LoopOnce, 1),
                     lastAction: actor.lastAction,
                     handVisual: actor.getEquippedItem('Hands'),
                     carryPose: bindCarryPose(gltf.scene),
@@ -279,7 +341,7 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
         ) {
             return animation.swordAttack ?? animation.attack
         }
-        return animation[kind]
+        return kind === 'dropWood' ? animation.pickup : animation[kind]
     }
 
     protected updatePosition(clockInfo: ClockInfo) {
@@ -330,11 +392,19 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
                     swordAttack?.stop()
                     animation.chop.stop()
                     animation.build.stop()
+                    animation.pickup.stop()
                     if (atOrigin) {
                         animation.swingElapsed = 0
                         if (action.kind === 'aimSpear') {
                             animation.aimSpear.setDuration(
                                 (spearWindupTicks * config.core.tickTime) / 1000,
+                            )
+                        } else if (
+                            action.kind === 'pickup' ||
+                            action.kind === 'dropWood'
+                        ) {
+                            animation.pickup.setDuration(
+                                (PICKUP_TICKS * config.core.tickTime) / 1000,
                             )
                         }
                         swing?.reset().play()
@@ -393,9 +463,13 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
             )
             animation.handVisual = this.getHandVisual(actor, animation)
             if (animation.handVisual === 'carriedLog') {
+                const carryWeight =
+                    action?.kind === 'dropWood'
+                        ? 1 - MathUtils.smoothstep(animation.pickup.time, 0, 0.45)
+                        : 1
                 for (const { bone, rotation, animatedRotation } of animation.carryPose) {
                     animatedRotation.copy(bone.quaternion)
-                    bone.quaternion.copy(rotation)
+                    bone.quaternion.slerp(rotation, carryWeight)
                 }
             }
         }
@@ -406,6 +480,11 @@ export class HumanRenderer extends WalkableActorRenderer<HumanActor> {
         animation: HumanLocomotion,
     ): EquipmentVisual {
         const equipped = actor.getEquippedItem('Hands')
+        if (animation.lastAction?.kind === 'dropWood')
+            return animation.pickup.isRunning() && animation.pickup.time < 0.55
+                ? 'carriedLog'
+                : null
+        if (animation.pickup.isRunning()) return null
         if (equipped === 'spear' && animation.throw.isRunning()) return null
         if (animation.attack.isRunning() || animation.swordAttack?.isRunning())
             return equipped

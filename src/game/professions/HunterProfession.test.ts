@@ -4,6 +4,8 @@ import { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
 import { BoarActor } from '+game/actors/units/boars/BoarActor'
 import { DeerActor } from '+game/actors/units/deer/DeerActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
+import { PICKUP_TICKS } from '+game/const'
+import { corpseLifetimeMs } from '+game/core/Corpse'
 import { Game } from '+game/Game'
 import { HumanPlayer } from '+game/player/HumanPlayer'
 import { NaturePlayer } from '+game/player/NaturePlayer'
@@ -59,7 +61,7 @@ test('assigns only living owned humans and equips a spear without losing an exis
     expect(hut.interact([human])).toBe(false)
 })
 
-test('a single spear kills a healthy deer on impact and yields one load for delivery', () => {
+test('a single spear kills a deer, then the hunter walks over, gathers meat, and delivers it', () => {
     const { game, hut, human, hunter, deer } = fixture()
     const prey = deer()
     spyOn(Math, 'random').mockReturnValue(0)
@@ -72,8 +74,22 @@ test('a single spear kills a healthy deer on impact and yields one load for deli
     game.tick()
     expect(prey.isDead()).toBe(true)
     expect(game.getActorById(prey.id)).toBeUndefined()
-    expect(hunter.carriedMeat).toBe(20)
+    expect(hunter.carriedMeat).toBe(0)
+    const corpse = game.corpses.get(prey.id)!
+    expect(corpse.meat).toBe(20)
     expect(game.projectiles.shots).toHaveLength(0)
+    tickUntil(game, () => human.lastAction?.kind === 'pickup')
+    expect(
+        Math.abs(human.position[0] - prey.position[0]) +
+            Math.abs(human.position[1] - prey.position[1]),
+    ).toBeLessThanOrEqual(1)
+    for (let i = 0; i < PICKUP_TICKS - 1; i++) game.tick()
+    expect(hunter.carriedMeat).toBe(0)
+    expect(corpse.meat).toBe(20)
+    game.tick()
+    expect(hunter.carriedMeat).toBe(20)
+    expect(corpse.meat).toBe(0)
+    expect(game.corpses.get(prey.id)).toBe(corpse)
     tickUntil(game, () => hut.meatStock === 20)
     expect(hunter.carriedMeat).toBe(0)
 })
@@ -188,7 +204,8 @@ test('a miss can kill another deer that moves onto the landing tile before impac
 
     expect(prey.hp).toBe(prey.maxHp)
     expect(bystander.isDead()).toBe(true)
-    expect(hunter.carriedMeat).toBe(20)
+    expect(hunter.carriedMeat).toBe(0)
+    expect(game.corpses.get(bystander.id)?.meat).toBe(20)
     expect(game.projectiles.shots).toHaveLength(0)
 })
 
@@ -286,7 +303,8 @@ test('does not proactively hunt boars, but retaliates and collects meat on a def
     throwSpear(human)
     game.tick()
     expect(boar.isDead()).toBe(true)
-    expect(hunter.carriedMeat).toBe(30)
+    expect(hunter.carriedMeat).toBe(0)
+    tickUntil(game, () => hunter.carriedMeat === 30)
     expect(human.profession).toBe(hunter)
 })
 
@@ -303,7 +321,8 @@ test('retaliation interrupts pursuit and delivery without losing already carried
     spyOn(Math, 'random').mockReturnValue(0)
     throwSpear(human)
     game.tick()
-    expect(hunter.carriedMeat).toBe(50)
+    expect(hunter.carriedMeat).toBe(20)
+    expect(game.corpses.get(boar.id)?.meat).toBe(30)
     expect(human.target).toBeUndefined()
 })
 
@@ -366,25 +385,46 @@ test('a restored game resolves duplicate deer assignments before either hunter r
     expect(loaded.projectiles.shots).toHaveLength(0)
 })
 
-test('only the hunter that kills the deer gets meat', () => {
+test('one hunter harvests a carcass and leaves it empty for others', () => {
     const { game, player, hut, human, hunter, deer } = fixture()
     const other = game.spawnActor(HumanActor, player, [11, 16])!
     hut.interact([other])
     const second = other.profession as HunterProfession
-    deer()
+    const prey = deer()
     spyOn(Math, 'random').mockReturnValue(0)
     throwSpear(human)
     other.tick()
     expect(second.preyId).toBeUndefined()
     game.tick()
-    expect(hunter.carriedMeat).toBe(20)
+    expect(hunter.carriedMeat).toBe(0)
+    tickUntil(game, () => hunter.carriedMeat === 20)
     expect(second.carriedMeat).toBe(0)
+    expect(game.corpses.get(prey.id)?.meat).toBe(0)
+    tickUntil(game, () => hut.meatStock === 20)
+    for (let i = 0; i < 30; i++) game.tick()
+    expect(second.carriedMeat).toBe(0)
+    expect(hut.meatStock).toBe(20)
+})
 
-    const next = deer()
-    second.preyId = next.id
-    next.hit(1000, new HumanActor(game, player))
-    other.tick()
-    expect(second.carriedMeat).toBe(0)
+test('bodies are removed from play, survive a save, and expire without returning to play', () => {
+    const { game, player, human, deer } = fixture()
+    const prey = deer()
+    player.selectActors([human])
+    human.hit(human.hp)
+    prey.hit(prey.hp)
+    expect(player.selectedActors).toHaveLength(0)
+    expect(game.getActorById(human.id)).toBeUndefined()
+    expect(game.getActorById(prey.id)).toBeUndefined()
+    game.tick(30_000)
+
+    const restored = Game.fromJSON(JSON.parse(JSON.stringify(game.toJSON())))
+    expect(restored.corpses.get(human.id)?.ageMs).toBe(30_000)
+    expect(restored.corpses.get(prey.id)?.meat).toBe(20)
+    expect(restored.findActorsByType(ActorType.Human, false)).toHaveLength(0)
+    restored.tick(corpseLifetimeMs - 30_001)
+    expect(restored.corpses.size).toBe(2)
+    restored.tick(1)
+    expect(restored.corpses.size).toBe(0)
 })
 
 test('full storage accepts only available space and retains the remainder until space opens', () => {

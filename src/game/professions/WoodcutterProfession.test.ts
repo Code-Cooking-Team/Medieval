@@ -3,6 +3,7 @@ import '+game/actors'
 import { WoodCampActor } from '+game/actors/buildings/woodCamp/WoodCampActor'
 import { TreeActor } from '+game/actors/flora/tree/TreeActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
+import { PICKUP_TICKS } from '+game/const'
 import { Game } from '+game/Game'
 import { HumanPlayer } from '+game/player/HumanPlayer'
 import type { Position } from '+game/types'
@@ -67,6 +68,31 @@ test('woodcutters reserve distinct trees and wait when every tree is taken', asy
         workers.some((actor) => job(actor).treeId === replacement.id),
     )
     expect(workers.some((actor) => job(actor).treeId === fallen.id)).toBe(false)
+})
+
+test('a woodcutter crouches once before unloading the load into the stockpile', async () => {
+    const { game, camp, worker } = fixture()
+    const actor = worker(camp.getDeliveryPositions()[0]!)
+    const profession = job(actor)
+    const amount = config.woodcutter.capacity
+    profession.fromJSON({ ...profession.toJSON(), collectedTreeHP: amount })
+
+    await tickUntil(game, () => actor.lastAction?.kind === 'dropWood')
+    const action = actor.lastAction
+    for (let tick = 0; tick < PICKUP_TICKS - 1; tick++) {
+        game.tick()
+        await Bun.sleep(1)
+    }
+    expect(camp.woodStock).toBe(0)
+    expect(profession.hasWood).toBe(true)
+
+    game.tick()
+    await Bun.sleep(1)
+    expect(camp.woodStock).toBe(Math.min(amount, config.woodcutter.gatheringSpeed))
+    if (profession.hasWood) expect(actor.lastAction).toBe(action)
+    await tickUntil(game, () => !profession.hasWood)
+    expect(camp.woodStock).toBe(amount)
+    expect(actor.lastAction).toBeUndefined()
 })
 
 test('a woodcutter returns to the same tree after unloading and reloading', async () => {

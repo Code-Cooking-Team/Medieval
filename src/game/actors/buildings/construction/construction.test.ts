@@ -6,6 +6,7 @@ import { StakewallActor } from '+game/actors/buildings/stakewall/StakewallActor'
 import { WoodCampActor } from '+game/actors/buildings/woodCamp/WoodCampActor'
 import { TreeActor } from '+game/actors/flora/tree/TreeActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
+import { PICKUP_TICKS } from '+game/const'
 import { Game } from '+game/Game'
 import { HumanPlayer } from '+game/player/HumanPlayer'
 import { type BuilderProfession } from '+game/professions/BuilderProfession'
@@ -66,7 +67,12 @@ test('reserves the rotated footprint and completes a house after partial deliver
     const builder = human.profession as BuilderProfession
     expect(human.getEquippedItem('Hands')).toBe('hammer')
     camp.collectTree(200)
-    tickUntil(game, () => builder.carriedWood === 150)
+    tickUntil(game, () => human.lastAction?.kind === 'pickup')
+    for (let i = 0; i < PICKUP_TICKS - 1; i++) game.tick()
+    expect(builder.carriedWood).toBe(0)
+    expect(camp.woodStock).toBe(200)
+    game.tick()
+    expect(builder.carriedWood).toBe(150)
     expect(camp.woodStock).toBe(50)
     tickUntil(game, () => house.deliveredWood > 0)
     expect(house.deliveredWood).toBe(2)
@@ -146,7 +152,12 @@ test('reassigns existing progress and returns a load after the last site is remo
     game.removeActor(site)
     expect(builder.queue).toEqual([])
     expect(game.world.getTile(site.position).previousTile).toBeUndefined()
-    tickUntil(game, () => builder.carriedWood === 0)
+    tickUntil(game, () => replacement.lastAction?.kind === 'dropWood')
+    for (let i = 0; i < PICKUP_TICKS - 1; i++) game.tick()
+    expect(builder.carriedWood).toBe(150)
+    expect(camp.woodStock).toBe(0)
+    game.tick()
+    expect(builder.carriedWood).toBe(0)
     expect(camp.woodStock).toBe(150)
     expect(game.findActorsByType(ActorType.House)).toHaveLength(0)
 })
