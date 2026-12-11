@@ -28,9 +28,11 @@ export class BarracksActor extends BuildingActor {
             return landing && toStep(landing)
         },
         equip: (actor: HumanActor) => {
-            if (!(actor.profession instanceof GuardianProfession)) {
-                actor.setProfession(new GuardianProfession(this.game, actor))
-            }
+            const guardian =
+                actor.profession instanceof GuardianProfession
+                    ? actor.profession
+                    : new GuardianProfession(this.game, actor)
+            actor.setProfession(guardian)
         },
     }
 }

@@ -4,11 +4,15 @@ import {
     InstancedBufferAttribute,
     InstancedMesh,
     type Matrix4,
+    type Raycaster,
 } from 'three'
 import { type MeshStandardNodeMaterial } from 'three/webgpu'
 
+import { type TreeActor } from './TreeActor'
+
 export interface TreeSlot {
     index: number
+    tree: TreeActor
 }
 
 export class TreeBatch {
@@ -57,7 +61,7 @@ export class TreeBatch {
         attribute.needsUpdate = true
     }
 
-    public add(): TreeSlot {
+    public add(tree: TreeActor): TreeSlot {
         const index = this.slots.length
         if (index === this.mesh.instanceMatrix.count) {
             const previous = this.mesh
@@ -67,7 +71,7 @@ export class TreeBatch {
             this.pivot.array.set(previous.geometry.getAttribute('treeWindPivot').array)
             this.release(previous)
         }
-        const slot = { index }
+        const slot = { index, tree }
         this.slots.push(slot)
         this.mesh.count = this.slots.length
         this.mesh.visible = true
@@ -90,7 +94,20 @@ export class TreeBatch {
 
     public setMatrix(slot: TreeSlot, matrix: Matrix4) {
         this.mesh.setMatrixAt(slot.index, matrix)
+        this.mesh.boundingSphere = null
         this.markChanged(this.mesh.instanceMatrix, slot.index)
+    }
+
+    public pick(raycaster: Raycaster) {
+        if (!this.mesh.visible) return
+        this.mesh.updateWorldMatrix(true, false)
+        for (const hit of raycaster.intersectObject(this.mesh, false)) {
+            const tree =
+                hit.instanceId === undefined
+                    ? undefined
+                    : this.slots[hit.instanceId]?.tree
+            if (tree && !tree.isDead()) return { tree, distance: hit.distance }
+        }
     }
 
     public setWind(slot: TreeSlot, phaseX: number, phaseZ: number, yaw: number) {

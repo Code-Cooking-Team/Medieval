@@ -16,6 +16,7 @@ import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js'
 import { WebGPURenderer } from 'three/webgpu'
 
 import { actorRenderers, basicRenderers } from './actors'
+import { TreeRenderer } from './actors/flora/tree/TreeRenderer'
 import { isHumanActor } from './actors/helpers'
 import { type Actor } from './core/Actor'
 import { RTSCamera } from './core/RTSCamera'
@@ -258,6 +259,13 @@ export class Renderer {
         ].sort((a, b) => a.distance - b.distance)[0]
         if (hit && (groundDistance === undefined || hit.distance < groundDistance))
             return hit
+    }
+
+    public pickTree(raycaster: Raycaster) {
+        const trees = this.basicRendererList.find(
+            (renderer) => renderer instanceof TreeRenderer,
+        )
+        return trees?.pick(raycaster)
     }
 
     public getInteractionObjectList() {

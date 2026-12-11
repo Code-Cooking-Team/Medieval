@@ -94,7 +94,7 @@ test('a single spear kills a deer, then the hunter walks over, gathers meat, and
     expect(hunter.carriedMeat).toBe(0)
 })
 
-test('takes one step per tick, then winds up for two ticks before releasing the spear', () => {
+test('takes one step per tick, then winds up for four ticks before releasing the spear', () => {
     const { game, human, deer } = fixture()
     const prey = deer()
     prey.position = [26, 16]
@@ -108,10 +108,12 @@ test('takes one step per tick, then winds up for two ticks before releasing the 
     expect(human.position).toEqual([14, 16])
     expect(human.lastAction?.kind).toBe('aimSpear')
     expect(game.projectiles.shots).toHaveLength(0)
-    game.tick(250)
-    expect(human.position).toEqual([14, 16])
-    expect(human.lastAction?.kind).toBe('aimSpear')
-    expect(game.projectiles.shots).toHaveLength(0)
+    for (let i = 0; i < 3; i++) {
+        game.tick(250)
+        expect(human.position).toEqual([14, 16])
+        expect(human.lastAction?.kind).toBe('aimSpear')
+        expect(game.projectiles.shots).toHaveLength(0)
+    }
     game.tick(250)
     expect(human.lastAction?.kind).toBe('throw')
     expect(game.projectiles.shots[0]?.duration).toBeCloseTo(0.5)
@@ -120,6 +122,50 @@ test('takes one step per tick, then winds up for two ticks before releasing the 
     expect(prey.isDead()).toBe(false)
     game.tick(250)
     expect(prey.isDead()).toBe(true)
+})
+
+test('a fast miss still requires a full four-tick cooldown before the next windup', () => {
+    const { game, human } = fixture()
+    const opponent = game.spawnActor(HumanActor, new HumanPlayer(), [12, 16])!
+    human.setTarget(opponent)
+    spyOn(Math, 'random').mockReturnValue(0.99)
+    throwSpear(human)
+    const miss = game.projectiles.shots[0]!
+
+    for (let i = 0; i < 3; i++) {
+        game.tick()
+        expect(human.lastAction?.kind).toBe('throw')
+        expect(game.projectiles.shots).toEqual([miss])
+    }
+    expect(miss.landed).toBe(true)
+    game.tick()
+    expect(human.lastAction?.kind).toBe('aimSpear')
+    expect(game.projectiles.shots).toEqual([miss])
+
+    for (let i = 0; i < 3; i++) {
+        game.tick()
+        expect(game.projectiles.shots).toEqual([miss])
+    }
+    game.tick()
+    expect(human.lastAction?.kind).toBe('throw')
+    expect(game.projectiles.shots.some((shot) => shot !== miss)).toBe(true)
+})
+
+test('loading a game preserves the remaining throw cooldown', () => {
+    const { game, human, deer } = fixture()
+    const prey = deer()
+    prey.position = [22, 16]
+    spyOn(Math, 'random').mockReturnValue(0.99)
+    throwSpear(human)
+    game.tick()
+
+    const loaded = Game.fromJSON(JSON.parse(JSON.stringify(game.toJSON())))
+    const restored = loaded.getActorById(human.id) as HumanActor
+    loaded.tick()
+    loaded.tick()
+    expect(restored.lastAction).toBeUndefined()
+    loaded.tick()
+    expect(restored.lastAction?.kind).toBe('aimSpear')
 })
 
 test('the same roll hits nearby but misses at throw range, where the spear lands and expires', () => {
@@ -139,6 +185,7 @@ test('the same roll hits nearby but misses at throw range, where the spear lands
     expect(hunter.carriedMeat).toBe(0)
 
     prey.position = [15, 16]
+    for (let i = 0; i < spearWindupTicks - 1; i++) human.tick()
     throwSpear(human)
     const hit = game.projectiles.shots[1]!
     expect(hit.target).toBe(prey)
@@ -149,18 +196,18 @@ test('the same roll hits nearby but misses at throw range, where the spear lands
 })
 
 test.each([
-    { advantage: 2, roll: 0.65, hits: true },
-    { advantage: 0, roll: 0.65, hits: false },
-    { advantage: 0, roll: 0.4, hits: true },
-    { advantage: -2, roll: 0.4, hits: false },
+    { advantage: 2, roll: 0.75, hits: true },
+    { advantage: 0, roll: 0.75, hits: false },
+    { advantage: 0, roll: 0.55, hits: true },
+    { advantage: -2, roll: 0.55, hits: false },
 ])(
     'a height advantage of $advantage changes the result of a $roll roll',
     ({ advantage, roll, hits }) => {
         const { game, human, deer } = fixture()
         const prey = deer()
-        prey.position = [22, 16]
-        for (let x = 10; x <= 22; x++) {
-            game.world.getTile([x, 16]).height = 2 + advantage * ((22 - x) / 12)
+        prey.position = [18, 16]
+        for (let x = 10; x <= 18; x++) {
+            game.world.getTile([x, 16]).height = 2 + advantage * ((18 - x) / 8)
         }
         spyOn(Math, 'random').mockReturnValue(roll)
         throwSpear(human)
@@ -172,6 +219,74 @@ test.each([
         expect(shot.landed).toBe(!hits)
     },
 )
+
+test.each([
+    { advantage: 4, distance: 16, aims: true },
+    { advantage: 0, distance: 16, aims: false },
+    { advantage: 0, distance: 10, aims: true },
+    { advantage: -4, distance: 10, aims: false },
+])(
+    'starts aiming at $distance tiles with a height advantage of $advantage only if in range',
+    ({ advantage, distance, aims }) => {
+        const { human, game, deer } = fixture()
+        const prey = deer()
+        const targetX = human.position[0] + distance
+        prey.position = [targetX, 16]
+        for (let x = 10; x <= targetX; x++) {
+            game.world.getTile([x, 16]).height =
+                4 + advantage * ((targetX - x) / distance)
+        }
+
+        human.tick()
+
+        expect(human.lastAction?.kind === 'aimSpear').toBe(aims)
+        expect(human.position).toEqual(aims ? [10, 16] : [11, 16])
+    },
+)
+
+test('shoots beyond the flat-ground range from a raised post without leaving it', () => {
+    const { human, game, deer, hunter } = fixture()
+    const distant = deer()
+    distant.position = [35, 16]
+    const lookout = {
+        id: 'lookout',
+        position: human.position,
+        height: 4,
+        ground: [],
+        links: [],
+    }
+    game.pf.surfaces.replace('lookout', [lookout])
+    human.surface = lookout.id
+    human.tick()
+    expect(hunter.preyId).toBeUndefined()
+    expect(human.lastAction).toBeUndefined()
+
+    const prey = deer()
+    prey.position = [34, 16]
+    spyOn(Math, 'random').mockReturnValue(0)
+    tickUntil(game, () => game.projectiles.shots.length > 0)
+
+    const shot = game.projectiles.shots[0]!
+    expect(shot.target).toBe(prey)
+    expect(shot.origin.y).toBeCloseTo(5.15)
+    expect(shot.duration).toBeCloseTo(1)
+    expect(human.standingPosition).toEqual({ x: 10, y: 16, surface: lookout.id })
+})
+
+test('cancels the throw if the target climbs out of range during the windup', () => {
+    const { human, game, deer } = fixture()
+    const prey = deer()
+    prey.position = [22, 16]
+    human.tick()
+    expect(human.lastAction?.kind).toBe('aimSpear')
+
+    prey.position = [24, 16]
+    game.world.getTile(prey.position).height = 6
+    human.tick()
+
+    expect(human.lastAction).toBeUndefined()
+    expect(game.projectiles.shots).toHaveLength(0)
+})
 
 test('even a point-blank throw can land away from the deer', () => {
     const { game, human, deer } = fixture()
@@ -290,22 +405,86 @@ test('hunts on an open map and returns the meat', () => {
     expect(game.getActorById(prey.id)).toBeUndefined()
 })
 
-test('does not proactively hunt boars, but retaliates and collects meat on a defensive kill', () => {
-    const { game, nature, human, hunter } = fixture()
-    const boar = game.spawnActor(BoarActor, nature, [11, 16])!
-    human.tick()
-    expect(boar.hp).toBe(boar.maxHp)
-    expect(hunter.preyId).toBeUndefined()
-    human.hit(5, boar)
-    expect(human.target).toBe(boar)
-    boar.hp = 1
+test('hunts a closer boar and collects its meat after two throws', () => {
+    const { game, nature, human, hunter, deer } = fixture()
+    deer().position = [25, 16]
+    const boar = game.spawnActor(BoarActor, nature, [20, 16])!
+    const hit = spyOn(boar, 'hit')
+    const launch = spyOn(game.projectiles, 'launch')
     spyOn(Math, 'random').mockReturnValue(0)
+
     throwSpear(human)
-    game.tick()
-    expect(boar.isDead()).toBe(true)
+    expect(hunter.preyId).toBe(boar.id)
+    expect(human.target).toBeUndefined()
+    expect(game.projectiles.shots[0]?.target).toBe(boar)
+
+    game.tick(500)
+    expect(boar.isDead()).toBe(false)
+    expect(boar.hp).toBe(boar.maxHp / 2)
+    tickUntil(game, () => boar.isDead())
+    expect(hit).toHaveBeenCalledTimes(2)
+    expect(launch).toHaveBeenCalledTimes(2)
+    expect(hit.mock.calls.map(([damage]) => damage)).toEqual([
+        boar.maxHp / 2,
+        boar.maxHp / 2,
+    ])
+    expect(human.isDead()).toBe(false)
     expect(hunter.carriedMeat).toBe(0)
     tickUntil(game, () => hunter.carriedMeat === 30)
-    expect(human.profession).toBe(hunter)
+})
+
+test.each([
+    [11, 16],
+    [11, 17],
+] as const)(
+    'a boar that reaches adjacent tile (%i, %i) during windup is fought in melee',
+    (x, y) => {
+        const { game, human, nature } = fixture()
+        const boar = game.spawnActor(BoarActor, nature, [17, 16])!
+
+        human.tick()
+        expect(human.lastAction?.kind).toBe('aimSpear')
+        boar.position = [x, y]
+        human.tick()
+        expect(human.lastAction?.kind).toBe('attack')
+        expect(boar.hp).toBe(boar.maxHp / 2)
+        expect(game.projectiles.shots).toHaveLength(0)
+
+        for (let i = 0; i < spearWindupTicks - 1; i++) game.tick()
+        expect(boar.hp).toBe(boar.maxHp / 2)
+        game.tick()
+        expect(boar.isDead()).toBe(true)
+        expect(game.projectiles.shots).toHaveLength(0)
+    },
+)
+
+test('chooses a nearer deer over a farther boar', () => {
+    const { game, human, hunter, nature, deer } = fixture()
+    const prey = deer()
+    game.spawnActor(BoarActor, nature, [20, 16])
+
+    human.tick()
+
+    expect(hunter.preyId).toBe(prey.id)
+    expect(human.lastAction?.target).toEqual(prey.position)
+})
+
+test('a boar remains reserved while its hunter defends against it', () => {
+    const { game, player, nature, hut, human, hunter, deer } = fixture()
+    const second = game.spawnActor(HumanActor, player, [11, 16])!
+    hut.recruitment.equip(second)
+    const prey = deer()
+    prey.position = [25, 16]
+    const boar = game.spawnActor(BoarActor, nature, [14, 16])!
+
+    human.tick()
+    human.hit(5, boar)
+    human.tick()
+    second.tick()
+
+    expect(human.target).toBe(boar)
+    expect(hunter.preyId).toBe(boar.id)
+    expect((second.profession as HunterProfession).preyId).toBe(prey.id)
 })
 
 test('retaliation interrupts pursuit and delivery without losing already carried meat', () => {
@@ -318,9 +497,7 @@ test('retaliation interrupts pursuit and delivery without losing already carried
     const boar = game.spawnActor(BoarActor, nature, [11, 16])!
     human.hit(5, boar)
     boar.hp = 1
-    spyOn(Math, 'random').mockReturnValue(0)
-    throwSpear(human)
-    game.tick()
+    human.tick()
     expect(hunter.carriedMeat).toBe(20)
     expect(game.corpses.get(boar.id)?.meat).toBe(30)
     expect(human.target).toBeUndefined()
@@ -340,6 +517,53 @@ test('a second hunter selects a different deer while the first is pursuing its p
     other.tick()
     expect(hunter.preyId).toBe(firstDeer.id)
     expect(second.preyId).toBe(secondDeer.id)
+})
+
+test('a terrain order selects prey from the destination only after arrival', async () => {
+    const { game, hut, human, hunter, deer } = fixture()
+    const oldPrey = deer()
+    const atDestination = deer()
+    atDestination.position = [32, 16]
+    spyOn(oldPrey, 'tick').mockImplementation(() => {})
+    spyOn(atDestination, 'tick').mockImplementation(() => {})
+    human.tick()
+    expect(hunter.preyId).toBe(oldPrey.id)
+
+    const destination: Position = [30, 16]
+    const path = human.orderMoveTo(destination)
+    for (let i = 0; i < 80 && hunter.preyId !== atDestination.id; i++) {
+        game.tick()
+        if (human.position[0] !== destination[0]) expect(hunter.preyId).toBeUndefined()
+        await Bun.sleep(1)
+    }
+    expect(await path).toBeDefined()
+    expect(human.position).toEqual(destination)
+    expect(hunter.preyId).toBe(atDestination.id)
+    expect(hunter.toJSON().workPosition).toEqual(destination)
+
+    hunter.carriedMeat = 20
+    human.position = hut.getDeliveryPosition()
+    game.tick()
+    expect(hut.meatStock).toBe(20)
+    game.tick()
+    expect(hunter.preyId).toBe(atDestination.id)
+})
+
+test('prioritizes the animal explicitly ordered and reserves it for one hunter', () => {
+    const { game, player, hut, human, hunter, deer } = fixture()
+    const other = game.spawnActor(HumanActor, player, [11, 16])!
+    hut.recruitment.equip(other)
+    const closer = deer()
+    const ordered = deer()
+    ordered.position = [21, 16]
+    human.tick()
+    expect(hunter.preyId).toBe(closer.id)
+
+    expect(human.orderWorkOn(ordered)).toBe(true)
+    expect(other.orderWorkOn(ordered)).toBe(false)
+    human.tick()
+    expect(human.lastAction?.target).toEqual(ordered.position)
+    expect(hunter.preyId).toBe(ordered.id)
 })
 
 test('a move order cancels the windup and immediately makes the deer available', () => {

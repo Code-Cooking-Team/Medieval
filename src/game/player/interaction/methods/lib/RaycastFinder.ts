@@ -108,6 +108,20 @@ export class RaycastFinder {
         return nearest && toStep(nearest)
     }
 
+    public findTreeByMouseEvent(event: MouseEvent) {
+        const raycaster = new Raycaster()
+        this.renderer.rtsCamera.camera.updateMatrixWorld()
+        raycaster.setFromCamera(
+            new Vector2(
+                (event.clientX / window.innerWidth) * 2 - 1,
+                -(event.clientY / window.innerHeight) * 2 + 1,
+            ),
+            this.renderer.rtsCamera.camera,
+        )
+        raycaster.far = this.renderer.groundDistance(raycaster) ?? Infinity
+        return this.renderer.pickTree(raycaster)
+    }
+
     public findActorsByMouseEvent = (event: MouseEvent): Actor[] => {
         // TODO: Optimize intersectObjects execution
         const rayCaster = new Raycaster()

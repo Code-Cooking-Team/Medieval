@@ -3,10 +3,11 @@ import { type TreeActor } from '+game/actors/flora/tree/TreeActor'
 import { hasWoodStorage } from '+game/actors/helpers'
 import { type HumanActor } from '+game/actors/units/human/HumanActor'
 import { PICKUP_TICKS } from '+game/const'
+import { type Actor } from '+game/core/Actor'
 import { MachineInterpreter } from '+game/core/machine/Machine'
 import type { WoodStorageBuilding } from '+game/core/WoodStorageBuilding'
 import { type Game } from '+game/Game'
-import { ActorType } from '+game/types'
+import { ActorType, type Position } from '+game/types'
 import { distanceBetweenPoints, isSamePosition } from '+helpers/math'
 
 import { shuffle } from 'lodash'
@@ -32,6 +33,7 @@ export class WoodcutterProfession extends Profession {
     private collectedTreeHP = 0
     private unloadTicks?: number
     private movingByOrder = false
+    private workPosition?: Position
     private checkRestoredTree = false
 
     protected material = new MeshStandardMaterial({ color: config.woodcutter.color })
@@ -115,6 +117,7 @@ export class WoodcutterProfession extends Profession {
                 return
             }
             this.movingByOrder = false
+            this.workPosition = [...this.actor.position]
             if (camp) this.treeId = this.findAvailableTree()?.id
             this.machine.setState('Idle')
         }
@@ -130,6 +133,25 @@ export class WoodcutterProfession extends Profession {
         this.actor.cancelPath()
         this.treeId = undefined
         this.movingByOrder = true
+    }
+
+    public orderWorkOn(target: Actor) {
+        if (
+            target.type !== ActorType.Tree ||
+            target.isDead() ||
+            this.game.getActorById(target.id) !== target ||
+            !this.getCamp() ||
+            this.reservedTrees().has(target.id)
+        )
+            return false
+
+        this.cancelUnload()
+        this.movingByOrder = false
+        this.workPosition = [...target.position]
+        this.treeId = target.id
+        this.checkRestoredTree = false
+        this.machine.setState(this.isFull() ? 'HaveWood' : 'WoodNeeded')
+        return true
     }
 
     public reset() {
@@ -175,6 +197,7 @@ export class WoodcutterProfession extends Profession {
             treeId: this.treeId,
             campId: this.campId,
             movingByOrder: this.movingByOrder,
+            workPosition: this.workPosition,
         }
     }
 
@@ -184,6 +207,7 @@ export class WoodcutterProfession extends Profession {
         treeId,
         campId,
         movingByOrder = false,
+        workPosition,
         ...json
     }: WoodcutterProfessionJSON) {
         super.fromJSON(json)
@@ -196,6 +220,7 @@ export class WoodcutterProfession extends Profession {
             treeId,
             campId,
             movingByOrder,
+            workPosition,
         })
         // Older saves can have several workers assigned to the same tree.
         this.checkRestoredTree = treeId !== undefined
@@ -248,11 +273,12 @@ export class WoodcutterProfession extends Profession {
 
     private findAvailableTree() {
         const reserved = this.reservedTrees()
+        const origin = this.workPosition ?? this.actor.position
         let closest: TreeActor | undefined
         let closestDistance = Infinity
         for (const tree of this.game.findActorsByType(ActorType.Tree) as TreeActor[]) {
             if (reserved.has(tree.id)) continue
-            const distance = distanceBetweenPoints(this.actor.position, tree.position)
+            const distance = distanceBetweenPoints(origin, tree.position)
             if (distance < closestDistance) {
                 closest = tree
                 closestDistance = distance
@@ -277,6 +303,7 @@ export class WoodcutterProfession extends Profession {
             if (await this.actor.setPathTo(position, false)) return
             if (
                 this.movingByOrder ||
+                this.machine.currentState !== 'HaveWood' ||
                 this.actor.target ||
                 this.actor.profession !== this ||
                 this.actor.isDead() ||
@@ -359,4 +386,5 @@ interface WoodcutterProfessionJSON extends ProfessionJSON {
     treeId?: string
     campId?: string
     movingByOrder?: boolean
+    workPosition?: Position
 }

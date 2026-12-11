@@ -12,10 +12,12 @@ import { distanceBetweenPoints, isSamePosition } from '+helpers/math'
 import { Profession, type ProfessionJSON } from './Profession'
 import { ProfessionType } from './types'
 
-const spearRange = 18
-const throwDistance = (2 * spearRange) / 3
+const flatSpearRange = 18
+const approachRangeFraction = 2 / 3
+const maxSpearRangeAdjustment = 12
+const halfRangeAdjustmentHeight = 4
 const spearImpactStartleRange = 6
-export const spearWindupTicks = 2
+export const spearWindupTicks = 4
 
 const pointBlankHitChance = 0.92
 const maxRangeHitChance = 0.3
@@ -23,8 +25,16 @@ const maxRangeHitChance = 0.3
 const heightBonusPerTile = 0.12
 const maxHeightBonus = 0.32
 
+function spearRange(heightAdvantage: number) {
+    return (
+        flatSpearRange +
+        (maxSpearRangeAdjustment * heightAdvantage) /
+            (halfRangeAdjustmentHeight + Math.abs(heightAdvantage))
+    )
+}
+
 function hitChance(distance: number, heightAdvantage: number) {
-    const rangeFraction = distance / spearRange
+    const rangeFraction = distance / flatSpearRange
     const baseChance =
         pointBlankHitChance + (maxRangeHitChance - pointBlankHitChance) * rangeFraction
     const heightBonus = Math.max(
@@ -50,12 +60,16 @@ export class HunterProfession extends Profession {
     public readonly controlsCombat = true
     public hutId?: string
     public preyId?: string
+    private orderedPreyId?: string
+    private movingByOrder = false
+    private workPosition?: Position
     public carriedMeat = 0
     private corpseId?: string
     private pickupTicks?: number
     private route?: Route
     private retryIn = 0
     private inFlight = false
+    private spearCooldownTicks = 0
     private preparingThrow?: { target: Actor; ticks: number }
     private checkRestoredPrey = false
 
@@ -63,12 +77,33 @@ export class HunterProfession extends Profession {
         this.hutId = hut.id
         this.actor.target = undefined
         this.actor.cancelPath()
-        this.onMoveOrder()
+        this.preyId = undefined
+        this.orderedPreyId = undefined
+        this.movingByOrder = false
+        this.reset()
     }
 
     public onMoveOrder() {
         this.preyId = undefined
+        this.orderedPreyId = undefined
+        this.movingByOrder = true
         this.reset()
+    }
+
+    public orderWorkOn(target: Actor) {
+        if (
+            (target.type !== ActorType.Deer && target.type !== ActorType.Boar) ||
+            !this.isLive(target) ||
+            this.reservedPrey().has(target.id)
+        )
+            return false
+
+        this.reset()
+        this.movingByOrder = false
+        this.orderedPreyId = target.id
+        this.preyId = target.id
+        this.workPosition = [...target.position]
+        return true
     }
 
     public reset() {
@@ -86,13 +121,21 @@ export class HunterProfession extends Profession {
     public async tick() {
         super.tick()
         if (this.actor.isDead()) return
+        if (this.spearCooldownTicks > 0) this.spearCooldownTicks--
+
+        // Explicit movement orders take precedence over autonomous work.
+        if (this.actor.isFindingPath || this.actor.hasPath()) {
+            if (!this.movingByOrder) this.onMoveOrder()
+            if (!this.actor.isFindingPath) this.actor.move()
+            return
+        }
 
         // Retaliation interrupts both hunting and delivery without discarding meat.
         if (this.actor.target) {
-            this.preyId = undefined
+            const target = this.actor.target
+            if (this.preyId !== target.id) this.preyId = undefined
             this.cancelHarvest()
             this.retryIn = 0
-            const target = this.actor.target
             if (this.isLive(target)) this.pursue(target)
             else {
                 this.actor.target = undefined
@@ -101,23 +144,19 @@ export class HunterProfession extends Profession {
             return
         }
 
-        // Explicit movement orders take precedence over autonomous work.
-        if (this.actor.isFindingPath || this.actor.hasPath()) {
-            this.onMoveOrder()
-            if (!this.actor.isFindingPath) this.actor.move()
-            return
-        }
-        if (this.actor.surface) {
-            this.onMoveOrder()
-            return
+        const arrivedByOrder = this.movingByOrder
+        if (arrivedByOrder) {
+            this.movingByOrder = false
+            this.workPosition = [...this.actor.position]
         }
         if (this.retryIn-- > 0) return
+        const elevated = this.actor.surface !== undefined
 
         if (this.carriedMeat > 0) {
             this.preyId = undefined
             this.cancelThrow()
             this.cancelHarvest()
-            this.deliver()
+            if (!elevated) this.deliver()
             return
         }
         if (!this.huts().some((hut) => hut.getFreeMeatStorage() > 0)) {
@@ -129,8 +168,25 @@ export class HunterProfession extends Profession {
             return
         }
 
+        if (this.orderedPreyId) {
+            const target = this.game.getActorById(this.orderedPreyId)
+            if (
+                target &&
+                this.isLive(target) &&
+                (!this.checkRestoredPrey || !this.reservedPrey().has(target.id))
+            ) {
+                this.checkRestoredPrey = false
+                this.preyId = target.id
+                this.pursue(target)
+                return
+            }
+            this.orderedPreyId = undefined
+        }
+
         let prey = this.preyId ? this.game.getActorById(this.preyId) : undefined
         if (
+            !elevated &&
+            !arrivedByOrder &&
             !this.inFlight &&
             (this.corpseId || !prey || prey.isDead()) &&
             this.harvest()
@@ -143,29 +199,73 @@ export class HunterProfession extends Profession {
             this.checkRestoredPrey && prey ? this.reservedPrey() : undefined
         const restoredConflict = prey && restoredReservations?.has(prey.id)
         this.checkRestoredPrey = false
-        if (!prey || !this.isLive(prey) || restoredConflict) {
+        if (
+            !prey ||
+            !this.isLive(prey) ||
+            restoredConflict ||
+            (elevated && this.distanceTo(prey) > this.rangeTo(prey))
+        ) {
             this.preyId = undefined
             this.cancelThrow()
             if (this.game.isNight) return
-            const reserved = restoredReservations ?? this.reservedPrey()
-            const route = this.game.pf.findRoute(
-                this.actor.position,
-                this.game
-                    .findActorsByType(ActorType.Deer)
-                    .filter((deer) => !reserved.has(deer.id))
-                    .map((deer) => ({ target: deer, positions: [deer.position] })),
-                false,
-            )
-            if (!route) {
+            prey = this.findPrey(restoredReservations ?? this.reservedPrey())
+            if (!prey) {
                 this.route = undefined
                 this.retryIn = retryTicks
                 return
             }
-            prey = route.target
             this.preyId = prey.id
-            this.setRoute(prey, prey.position, route.path)
         }
         this.pursue(prey)
+    }
+
+    private findPrey(reserved: ReadonlySet<string>) {
+        const animals = this.game.actors.filter(
+            (animal) =>
+                (animal.type === ActorType.Deer || animal.type === ActorType.Boar) &&
+                !animal.isDead() &&
+                !reserved.has(animal.id),
+        )
+
+        // A hunter ordered onto a raised surface fires from there.
+        if (this.actor.surface) {
+            let closest: Actor | undefined
+            let closestDistance = Infinity
+            for (const animal of animals) {
+                const distance = this.distanceTo(animal)
+                if (distance >= closestDistance || distance > this.rangeTo(animal))
+                    continue
+                closest = animal
+                closestDistance = distance
+            }
+            return closest
+        }
+
+        const area = this.workPosition
+        const searchFromArea =
+            area !== undefined && !isSamePosition(this.actor.position, area)
+        if (searchFromArea) {
+            animals.sort(
+                (a, b) =>
+                    distanceBetweenPoints(area, a.position) -
+                    distanceBetweenPoints(area, b.position),
+            )
+        }
+        const route = this.game.pf.findRoute(
+            this.actor.position,
+            animals.map((animal) => ({ target: animal, positions: [animal.position] })),
+            searchFromArea,
+        )
+        if (route) this.setRoute(route.target, route.target.position, route.path)
+        return route?.target
+    }
+
+    private distanceTo(target: Actor) {
+        return distanceBetweenPoints(this.actor.position, target.position)
+    }
+
+    private rangeTo(target: Actor) {
+        return spearRange(this.standingHeight(this.actor) - this.standingHeight(target))
     }
 
     private isLive(actor: Actor) {
@@ -176,14 +276,11 @@ export class HunterProfession extends Profession {
         const reserved = new Set<string>()
         for (const actor of this.game.findActorsByType(ActorType.Human) as HumanActor[]) {
             const job = actor.profession
-            if (
-                job instanceof HunterProfession &&
-                job !== this &&
-                job.preyId &&
-                !actor.target
-            ) {
-                reserved.add(job.preyId)
-            }
+            if (!(job instanceof HunterProfession) || job === this) continue
+            const prey =
+                job.orderedPreyId ??
+                (!actor.target || actor.target.id === job.preyId ? job.preyId : undefined)
+            if (prey) reserved.add(prey)
         }
         return reserved
     }
@@ -199,10 +296,21 @@ export class HunterProfession extends Profession {
 
     private pursue(target: Actor) {
         if (this.inFlight) return
-        const distance = distanceBetweenPoints(this.actor.position, target.position)
+        const distance = this.distanceTo(target)
+        const heightAdvantage =
+            this.standingHeight(this.actor) - this.standingHeight(target)
+        if (
+            target.type === ActorType.Boar &&
+            distance <= Math.SQRT2 &&
+            Math.abs(heightAdvantage) <= MAX_STEP_HEIGHT
+        ) {
+            this.thrustSpear(target)
+            return
+        }
+        const range = spearRange(heightAdvantage)
         const preparation = this.preparingThrow
         if (preparation) {
-            if (preparation.target === target && distance <= spearRange) {
+            if (preparation.target === target && distance <= range) {
                 if (--preparation.ticks === 0) {
                     this.preparingThrow = undefined
                     this.throwSpear(target, distance)
@@ -211,7 +319,12 @@ export class HunterProfession extends Profession {
             }
             this.cancelThrow()
         }
-        if (this.prepareThrow(target, distance)) return
+        const windupRange = this.actor.surface ? range : range * approachRangeFraction
+        if (distance <= windupRange) {
+            this.prepareThrow(target)
+            return
+        }
+        if (this.actor.surface) return
 
         if (!this.routeIsCurrent(target, target.position)) {
             const route = this.game.pf.findRoute(this.actor.position, [
@@ -227,20 +340,32 @@ export class HunterProfession extends Profession {
             this.setRoute(target, target.position, route.path)
         }
         // Like other humans, hunters take one movement step per tick.
-        if (this.moveAlongRoute()) this.prepareThrow(target)
+        if (
+            this.moveAlongRoute() &&
+            this.distanceTo(target) <= this.rangeTo(target) * approachRangeFraction
+        ) {
+            this.prepareThrow(target)
+        }
     }
 
-    private prepareThrow(
-        target: Actor,
-        distance = distanceBetweenPoints(this.actor.position, target.position),
-    ) {
-        if (distance > throwDistance) return false
+    private thrustSpear(target: Actor) {
+        this.cancelThrow()
+        if (this.spearCooldownTicks > 0) return
+
+        this.route = undefined
+        this.actor.cancelPath()
+        this.actor.recordAction('attack', target.position)
+        this.spearCooldownTicks = spearWindupTicks
+        this.applySpearHit(target, this.actor.getAttackDamage(), this.actor)
+    }
+
+    private prepareThrow(target: Actor) {
+        if (this.spearCooldownTicks > 0) return
 
         this.route = undefined
         this.actor.cancelPath()
         this.preparingThrow = { target, ticks: spearWindupTicks }
         this.actor.recordAction('aimSpear', target.position)
-        return true
     }
 
     private cancelThrow() {
@@ -264,6 +389,7 @@ export class HunterProfession extends Profession {
 
         this.actor.recordAction('throw', target.position)
         this.inFlight = true
+        this.spearCooldownTicks = spearWindupTicks
         this.game.projectiles.launch({
             origin,
             aim,
@@ -297,17 +423,23 @@ export class HunterProfession extends Profession {
     }
 
     private applySpearHit(victim: Actor, damage: number, attacker?: Actor) {
+        if (victim.type === ActorType.Boar) damage = Math.ceil(victim.maxHp / 2)
         const dealt = victim.hit(
             victim.type === ActorType.Deer ? victim.hp : damage,
             attacker,
         )
         if (dealt <= 0 || !victim.isDead() || this.actor.profession !== this) return
 
-        if (!this.actor.isDead() && this.game.corpses.get(victim.id)?.meat) {
+        if (
+            !this.actor.isDead() &&
+            !this.actor.surface &&
+            this.game.corpses.get(victim.id)?.meat
+        ) {
             this.corpseId = victim.id
             this.retryIn = 0
         }
         if (this.preyId === victim.id) this.preyId = undefined
+        if (this.orderedPreyId === victim.id) this.orderedPreyId = undefined
         if (this.actor.target === victim) this.actor.target = undefined
     }
 
@@ -494,16 +626,33 @@ export class HunterProfession extends Profession {
             ...super.toJSON(),
             hutId: this.hutId,
             preyId: this.preyId,
+            orderedPreyId: this.orderedPreyId,
+            workPosition: this.workPosition,
+            movingByOrder: this.movingByOrder || undefined,
             carriedMeat: this.carriedMeat,
+            throwCooldownTicks: this.spearCooldownTicks || undefined,
         }
     }
 
-    public fromJSON({ hutId, preyId, carriedMeat, ...json }: HunterProfessionJSON) {
+    public fromJSON({
+        hutId,
+        preyId,
+        orderedPreyId,
+        workPosition,
+        movingByOrder = false,
+        carriedMeat,
+        throwCooldownTicks,
+        ...json
+    }: HunterProfessionJSON) {
         super.fromJSON(json)
         this.hutId = hutId
         this.preyId = preyId
-        this.checkRestoredPrey = preyId !== undefined
+        this.orderedPreyId = orderedPreyId
+        this.workPosition = workPosition
+        this.movingByOrder = movingByOrder
+        this.checkRestoredPrey = preyId !== undefined || orderedPreyId !== undefined
         this.carriedMeat = Math.max(0, carriedMeat ?? 0)
+        this.spearCooldownTicks = Math.max(0, throwCooldownTicks ?? 0)
         this.reset()
     }
 }
@@ -511,5 +660,9 @@ export class HunterProfession extends Profession {
 interface HunterProfessionJSON extends ProfessionJSON {
     hutId?: string
     preyId?: string
+    orderedPreyId?: string
+    workPosition?: Position
+    movingByOrder?: boolean
     carriedMeat?: number
+    throwCooldownTicks?: number
 }

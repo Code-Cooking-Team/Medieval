@@ -16,8 +16,6 @@ export class BoarActor extends WalkableActor {
     private retryTicks = 0
 
     public tick(): void {
-        super.tick()
-
         const human = this.game.findActorByRange(
             this.position,
             config.boar.lookEnemyDistance,
@@ -39,6 +37,8 @@ export class BoarActor extends WalkableActor {
         if (this.target) {
             this.fight(pursuitRadius)
         } else {
+            // Recover only outside combat, so wounds persist between spear hits.
+            super.tick()
             this.walkAround()
         }
     }

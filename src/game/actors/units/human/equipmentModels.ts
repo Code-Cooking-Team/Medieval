@@ -69,6 +69,25 @@ spear.add(shaft, spearhead)
 const hammer = new Group()
 hammer.add(part(wood, [4, 48, 4], [0, 16, 0]), part(steel, [24, 12, 10], [0, 36, 0]))
 
+const paddedArmor = new Group()
+const linen = new MeshStandardMaterial({ color: 0x77755c, roughness: 0.94 })
+const binding = new MeshStandardMaterial({ color: 0x41362a, roughness: 0.82 })
+const vest = new Mesh(new CylinderGeometry(23, 19.5, 37, 10), linen)
+vest.scale.z = 0.77
+vest.position.set(0, 9, 0)
+vest.castShadow = true
+vest.receiveShadow = true
+const belt = new Mesh(new CylinderGeometry(21, 20.5, 4.5, 10), binding)
+belt.scale.z = 0.82
+belt.position.y = -4
+belt.castShadow = true
+paddedArmor.add(
+    vest,
+    belt,
+    part(steel, [5.5, 4.5, 1.6], [0, -4, 17.1]),
+    part(binding, [1.4, 28, 1.6], [0, 12, 17.4]),
+)
+
 const grip = {
     bone: 'mixamorig:RightHand',
     // Local -X runs toward the fingers; -Y points into the palm.
@@ -83,6 +102,13 @@ export const equipmentModels: Partial<Record<ItemId, EquipmentModel>> = {
     spear: { ...grip, model: spear },
     hatchet: { ...grip, model: hatchet, rotation: [Math.PI / 2, 0, Math.PI / 4] },
     hammer: { ...grip, model: hammer },
+    paddedArmor: {
+        model: paddedArmor,
+        bone: 'mixamorig:Spine1',
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+    },
 }
 
 const log = new Group()

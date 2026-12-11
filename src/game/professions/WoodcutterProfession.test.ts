@@ -136,6 +136,19 @@ test('a move order retargets the woodcutter on arrival and keeps the new tree af
     expect(profession.treeId).toBe(destination.id)
 })
 
+test('chops the tree explicitly selected even when another is closer', async () => {
+    const { game, worker, tree } = fixture()
+    const actor = worker([17, 15])
+    const closer = tree([18, 15])
+    const ordered = tree([22, 15])
+
+    expect(actor.orderWorkOn(ordered)).toBe(true)
+    await tickUntil(game, () => actor.lastAction?.kind === 'chop')
+    expect(actor.lastAction?.target).toEqual(ordered.position)
+    expect(closer.hp).toBe(closer.maxHp)
+    expect(job(actor).toJSON().workPosition).toEqual(ordered.position)
+})
+
 test('older saves with duplicate tree assignments recover on the next ticks', async () => {
     const { game, worker, tree } = fixture()
     const workers = [worker([17, 15]), worker([17, 15])]

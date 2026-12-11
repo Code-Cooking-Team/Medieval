@@ -137,7 +137,7 @@ export class HumanActor extends WalkableActor {
         this.home = home
     }
 
-    public setProfession(profession: Profession) {
+    public setProfession(profession: Profession, savedEquipment?: Equipment) {
         this.cancelRecruitment()
         if (
             this.profession &&
@@ -152,7 +152,11 @@ export class HumanActor extends WalkableActor {
         }
         this.profession = profession
         this.selectImportance = profession.selectImportance
-        this.equip('Hands', profession.defaultHeldItem)
+        this.equip(
+            'Hands',
+            savedEquipment ? savedEquipment.Hands : profession.defaultHeldItem,
+        )
+        this.equip('Armor', savedEquipment?.Armor ?? profession.defaultArmor)
         this.game.emitter.emit('professionChanged', this)
     }
 
@@ -164,15 +168,18 @@ export class HumanActor extends WalkableActor {
         if (id !== null && items[id]?.slot !== slot) return
 
         const previous = this.equipment[slot]
+        if (previous === id) return
         this.equipment[slot] = id
 
         if (slot === 'Armor') {
-            this.maxHp +=
+            const healthChange =
                 (id ? items[id].healthBonus : 0) -
                 (previous ? items[previous].healthBonus : 0)
-            this.hp = Math.min(this.hp, this.maxHp)
+            this.maxHp += healthChange
+            if (this.hp > 0)
+                this.hp = Math.max(1, Math.min(this.hp + healthChange, this.maxHp))
         }
-        if (previous !== id) this.game.emitter.emit('equipmentChanged', this)
+        this.game.emitter.emit('equipmentChanged', this)
     }
 
     public setTarget(target: Actor) {
@@ -195,6 +202,15 @@ export class HumanActor extends WalkableActor {
         }
         const heldItem = this.equipment.Hands
         return damage + (heldItem ? items[heldItem].damageBonus : 0)
+    }
+
+    public orderWorkOn(target: Actor) {
+        if (this.isDead() || !this.profession?.orderWorkOn?.(target)) return false
+        this.cancelRecruitment()
+        this.cancelPath()
+        this.cancelResourceAction()
+        this.target = undefined
+        return true
     }
 
     public orderMoveTo(position: Position | PathStep) {
@@ -236,7 +252,12 @@ export class HumanActor extends WalkableActor {
         ...json
     }: HumanActorJSON) {
         super.fromJSON(json)
-        this.equipment = { Hands: null, Armor: null }
+        const armor = equipment?.Armor
+        // Saved current and maximum HP already include the equipped armor.
+        this.equipment = {
+            Hands: null,
+            Armor: armor && items[armor]?.slot === 'Armor' ? armor : null,
+        }
 
         if (profession) {
             const Profession = professionByType[profession.type]
@@ -244,17 +265,9 @@ export class HumanActor extends WalkableActor {
             const instance = new Profession(this.game, this)
             instance.fromJSON(profession)
 
-            this.setProfession(instance)
-        }
-
-        if (equipment) {
+            this.setProfession(instance, equipment)
+        } else if (equipment) {
             this.equip('Hands', equipment.Hands)
-            const armor = equipment.Armor
-            // Actor snapshots store the effective maximum, including armor.
-            if (armor && items[armor]?.slot === 'Armor') {
-                this.maxHp -= items[armor].healthBonus
-                this.equip('Armor', armor)
-            }
         }
         this.recruitmentOrder = recruitmentBuildingId
             ? { buildingId: recruitmentBuildingId }

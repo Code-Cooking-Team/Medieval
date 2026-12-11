@@ -16,6 +16,7 @@ import {
     LinearSRGBColorSpace,
     Object3D,
     Quaternion,
+    type Raycaster,
     SphereGeometry,
     Vector3,
 } from 'three'
@@ -185,8 +186,8 @@ export class TreeRenderer implements Renderable {
         const instance: TreeInstance = {
             tree,
             slots: [
-                [trunk, trunk.add()],
-                [canopy, canopy.add()],
+                [trunk, trunk.add(tree)],
+                [canopy, canopy.add(tree)],
             ],
             rotation,
             scale: treeScale,
@@ -299,6 +300,17 @@ export class TreeRenderer implements Renderable {
         this.dummy.rotateOnWorldAxis(fall.axis, fallenAngle * progress)
         this.dummy.rotateY(fall.twist * progress)
         return progress
+    }
+
+    public pick(raycaster: Raycaster) {
+        let closest: ReturnType<TreeBatch['pick']>
+        for (const { trunk, crown, detailedCrown } of this.batches) {
+            for (const batch of [trunk, crown, detailedCrown]) {
+                const hit = batch.pick(raycaster)
+                if (hit && (!closest || hit.distance < closest.distance)) closest = hit
+            }
+        }
+        return closest?.tree
     }
 
     public destroy() {

@@ -1,6 +1,7 @@
 import type { ItemId } from '+game/actors/units/human/equipment'
 import { type HumanActor } from '+game/actors/units/human/HumanActor'
 import { ACTOR_MODEL_OBJECT3D_NAME } from '+game/const'
+import { type Actor } from '+game/core/Actor'
 import { type Game } from '+game/Game'
 import { type ClassType } from '+helpers/types'
 
@@ -12,9 +13,11 @@ export abstract class Profession {
     public readonly controlsCombat: boolean = false
     public type = ProfessionType.Empty
     public readonly defaultHeldItem: ItemId | null = null
+    public readonly defaultArmor: ItemId | null = null
     public selectImportance = 4
     public isPristine = true
     public onMoveOrder?(): void
+    public orderWorkOn?(target: Actor): boolean
 
     constructor(
         public game: Game,

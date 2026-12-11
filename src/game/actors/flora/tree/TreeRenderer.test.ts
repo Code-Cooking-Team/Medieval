@@ -7,7 +7,7 @@ import { World } from '+game/world/World'
 import { seededRandom } from '+helpers/random'
 
 import { expect, spyOn, test } from 'bun:test'
-import { type InstancedMesh, Matrix4, StaticDrawUsage, Vector3 } from 'three'
+import { type InstancedMesh, Matrix4, Raycaster, StaticDrawUsage, Vector3 } from 'three'
 import { type MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { TreeActor } from './TreeActor'
@@ -94,6 +94,28 @@ test.each([0, 3, 7, 11])(
         }
     },
 )
+
+test('picks the right tree after a removed instance is replaced by another', async () => {
+    const { game, addTree } = fixture()
+    const first = addTree(0, [0, 0])
+    const target = addTree(0, [3, 0])
+    const renderer = new TreeRenderer(game)
+    const raycaster = new Raycaster(
+        new Vector3(3 * config.renderer.tileSize, 3, 0),
+        new Vector3(0, -1, 0),
+    )
+    try {
+        expect(renderer.pick(raycaster)).toBe(target)
+        game.removeActor(first)
+        await Promise.resolve()
+        expect(renderer.pick(raycaster)).toBe(target)
+        game.removeActor(target)
+        await Promise.resolve()
+        expect(renderer.pick(raycaster)).toBeUndefined()
+    } finally {
+        renderer.destroy()
+    }
+})
 
 test('tree additions, removals and height edits only write affected instance slots', async () => {
     const { game, addTree } = fixture()

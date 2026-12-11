@@ -1,4 +1,4 @@
-import { isBuildingActor, isWalkableActor } from '+game/actors/helpers'
+import { isBuildingActor, isHumanActor, isWalkableActor } from '+game/actors/helpers'
 import { squareFloodFill } from '+game/algorithm/squareFloodFill'
 import { type Actor } from '+game/core/Actor'
 import { CAMERA_GESTURE_START } from '+game/core/RTSCamera'
@@ -8,7 +8,9 @@ import { type HumanPlayer } from '+game/player/HumanPlayer'
 import type { ControlHints } from '+game/player/interaction/ControlHints'
 import { SelectionDiv } from '+game/player/interaction/methods/lib/SelectionDiv'
 import { Player } from '+game/player/types'
+import { ProfessionType } from '+game/professions/types'
 import { type Renderer } from '+game/Renderer'
+import { ActorType } from '+game/types'
 
 import { first, uniq, xor } from 'lodash'
 import { PerspectiveCamera, Scene, Vector2, WebGLCoordinateSystem } from 'three'
@@ -297,8 +299,31 @@ export class SelectInteractions {
         const interactionActor = this.finder.findActorsByMouseEvent(event)
 
         for (const actor of interactionActor) {
+            if (actor.type === ActorType.Deer || actor.type === ActorType.Boar) {
+                const hunters = currentSelected
+                    .filter(isHumanActor)
+                    .filter(
+                        ({ profession }) => profession?.type === ProfessionType.Hunter,
+                    )
+                if (hunters.length && !actor.isDead()) {
+                    hunters.some((hunter) => hunter.orderWorkOn(actor))
+                    return
+                }
+            }
+
             const interactionHappened = actor.interact(currentSelected)
             if (interactionHappened) return
+        }
+
+        const woodcutters = currentSelected
+            .filter(isHumanActor)
+            .filter(({ profession }) => profession?.type === ProfessionType.Woodcutter)
+        if (woodcutters.length) {
+            const tree = this.finder.findTreeByMouseEvent(event)
+            if (tree) {
+                woodcutters.some((woodcutter) => woodcutter.orderWorkOn(tree))
+                return
+            }
         }
 
         const position = this.finder.findPositionByMouseEvent(event)
