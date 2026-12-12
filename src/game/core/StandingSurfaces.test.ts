@@ -3,6 +3,7 @@ import '+game/actors'
 import { BarracksActor } from '+game/actors/buildings/barracks/BarracksActor'
 import {
     GalleryActor,
+    GalleryRenderer,
     GalleryStairsActor,
 } from '+game/actors/buildings/gallery/GalleryActor'
 import { GuildhallActor } from '+game/actors/buildings/guildhall/GuildhallActor'
@@ -19,7 +20,7 @@ import { MeadowTile, StepTile, Tile, WallTile, WaterTile } from '+game/world/Til
 import { World } from '+game/world/World'
 
 import { expect, test } from 'bun:test'
-import { Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Vector3 } from 'three'
 
 import { Pathfinding } from './Pathfinding'
 import { toStep } from './StandingSurfaces'
@@ -169,7 +170,7 @@ test('separate gallery modules join end to end with the stairs', async () => {
     const human = game.spawnActor(HumanActor, player, [12, 17])!
     const target = toStep(game.pf.surfaces.get(`building:${gallery.id}:0`)!)
     const sideTarget = toStep(game.pf.surfaces.get(`building:${side.id}:0`)!)
-    expect(game.pf.canMove(target, sideTarget)).toBe(false)
+    expect(game.pf.canMove(target, sideTarget)).toBe(true)
     const path = await human.setPathTo(target)
     expect(path?.map(({ x, y }) => [x, y])).toEqual(
         [16, 15, 14, 13, 12].map((y) => [12, y]),
@@ -194,6 +195,61 @@ test('units can reach a gallery beside the top of the stairs', async () => {
         [12, 13],
         [11, 13],
     ])
+})
+
+test('a diagonal gallery join adds decking and lets units cross after loading', async () => {
+    const { game, player } = fixture()
+    game.spawnActor(GalleryStairsActor, player, [12, 15])!
+    const first = game.spawnActor(GalleryActor, player, [12, 12])!
+    game.world.getTile([13, 11]).height = 0.35
+    const last = game.spawnActor(GalleryActor, player, [13, 11], 1)!
+    const human = game.spawnActor(HumanActor, player, [12, 17])!
+    const end = toStep(game.pf.surfaces.get(`building:${last.id}:0`)!)
+    const start = toStep(game.pf.surfaces.get(`building:${first.id}:0`)!)
+    expect((await human.setPathTo(end))?.slice(-2)).toEqual([start, end])
+
+    const loaded = Game.fromJSON(game.toJSON())
+    const restored = loaded.getActorById(human.id) as HumanActor
+    while (restored.hasPath()) restored.move()
+    expect(restored.standingPosition).toEqual(end)
+    expect(await loaded.pf.findMovementPath(end, start)).toEqual([start])
+
+    const renderer = new GalleryRenderer(loaded, loaded.players[0] as HumanPlayer)
+    renderer.init()
+    await Promise.resolve()
+    const frame = { elapsedTime: 0, deltaTime: 0 }
+    const camera = new PerspectiveCamera()
+    renderer.render(frame, camera)
+    const ts = config.renderer.tileSize
+    const ray = new Raycaster(
+        new Vector3(12.62 * ts, 1, 11.62 * ts),
+        new Vector3(0, -1, 0),
+    )
+    renderer.group.updateMatrixWorld(true)
+    const height =
+        (loaded.pf.surfaces.height(start)! + loaded.pf.surfaces.height(end)!) / 2
+    expect(
+        ray.intersectObjects(renderer.getSolidMeshes(), false)[0]?.point.y,
+    ).toBeCloseTo(height * config.renderer.tileSize, 2)
+
+    loaded.removeActor(loaded.getActorById(first.id)!)
+    await Promise.resolve()
+    renderer.render(frame, camera)
+    expect(loaded.pf.canMove(end, start)).toBe(false)
+    expect(ray.intersectObjects(renderer.getSolidMeshes(), false)).toEqual([])
+    renderer.destroy()
+})
+
+test('diagonal galleries cannot join across a rise taller than a step', async () => {
+    const { game, player } = fixture()
+    const first = game.spawnActor(GalleryActor, player, [12, 12])!
+    const tile = game.world.getTile([13, 11])
+    tile.height = 1.2
+    const last = game.spawnActor(GalleryActor, player, [13, 11])!
+    const start = toStep(game.pf.surfaces.get(`building:${first.id}:0`)!)
+    const end = toStep(game.pf.surfaces.get(`building:${last.id}:0`)!)
+    expect(game.pf.canMove(start, end)).toBe(false)
+    expect(await game.pf.findMovementPath(start, end)).toBeUndefined()
 })
 
 test('units can cross above and below a rotated timber gate', async () => {

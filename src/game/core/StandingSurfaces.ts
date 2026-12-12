@@ -90,7 +90,7 @@ export class StandingSurfaces {
     public canStep(from: PathStep, to: PathStep) {
         const dx = Math.abs(from.x - to.x)
         const dy = Math.abs(from.y - to.y)
-        if (dx + dy > 1) return false
+        if (dx > 1 || dy > 1) return false
         const fromHeight = this.height(from)
         const toHeight = this.height(to)
         if (
@@ -104,12 +104,13 @@ export class StandingSurfaces {
             const first = this.get(from.surface)!
             const second = this.get(to.surface)!
             return (
-                (first.links.includes(second.id) && second.links.includes(first.id)) ||
-                (dx + dy === 1 &&
-                    this.joinsAt(first, second.position) &&
-                    this.joinsAt(second, first.position))
+                (dx + dy <= 1 &&
+                    first.links.includes(second.id) &&
+                    second.links.includes(first.id)) ||
+                this.canJoin(first, second)
             )
         }
+        if (dx + dy > 1) return false
         const raised = this.get((from.surface ?? to.surface)!)
         const ground = from.surface ? to : from
         return (
@@ -122,6 +123,27 @@ export class StandingSurfaces {
         return !!surface.joins?.some(([joinX, joinY]) => x === joinX && y === joinY)
     }
 
+    private canJoin(first: StandingSurface, second: StandingSurface) {
+        const dx = Math.abs(first.position[0] - second.position[0])
+        const dy = Math.abs(first.position[1] - second.position[1])
+        return (
+            dx <= 1 &&
+            dy <= 1 &&
+            dx + dy > 0 &&
+            Math.abs(first.height - second.height) <= MAX_STEP_HEIGHT &&
+            this.joinsAt(first, second.position) &&
+            this.joinsAt(second, first.position)
+        )
+    }
+
+    public *joinedSurfaces(surface: StandingSurface) {
+        for (const join of surface.joins ?? []) {
+            for (const neighbor of this.joinPoints.get(join.join(',')) ?? []) {
+                if (this.canJoin(surface, neighbor)) yield neighbor
+            }
+        }
+    }
+
     public *neighbors(step: PathStep): Iterable<PathStep> {
         if (!step.surface) {
             for (const entry of this.entrances.get(`${step.x},${step.y}`) ?? [])
@@ -131,11 +153,7 @@ export class StandingSurfaces {
         const surface = this.get(step.surface)
         if (!surface) return
         for (const [x, y] of surface.ground) yield { x, y }
-        for (const join of surface.joins ?? []) {
-            for (const neighbor of this.joinPoints.get(join.join(',')) ?? []) {
-                if (this.joinsAt(neighbor, surface.position)) yield toStep(neighbor)
-            }
-        }
+        for (const neighbor of this.joinedSurfaces(surface)) yield toStep(neighbor)
         for (const id of surface.links) {
             const next = this.get(id)
             if (next) yield toStep(next)

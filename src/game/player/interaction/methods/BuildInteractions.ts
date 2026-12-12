@@ -1,6 +1,10 @@
 import { actorByType } from '+game/actors'
 import { isConstructionType } from '+game/actors/buildings/construction/costs'
 import {
+    findGalleryLinks,
+    galleryLinkPieces,
+} from '+game/actors/buildings/gallery/galleryJoins'
+import {
     palisadeLinkPieces,
     stoneWallLinkPieces,
 } from '+game/actors/buildings/walls/wallLinkModels'
@@ -30,16 +34,16 @@ interface Preview {
     seed?: number
 }
 
-const connectedWallPieces = {
-    [ActorType.Stakewall]: palisadeLinkPieces,
-    [ActorType.StoneWall]: stoneWallLinkPieces,
+const lineConnections = {
+    [ActorType.Stakewall]: { findLinks: findWallLinks, pieces: palisadeLinkPieces },
+    [ActorType.StoneWall]: { findLinks: findWallLinks, pieces: stoneWallLinkPieces },
+    [ActorType.Gallery]: { findLinks: findGalleryLinks, pieces: galleryLinkPieces },
 }
 
-const isConnectedWall = (type?: ActorType): type is keyof typeof connectedWallPieces =>
-    type === ActorType.Stakewall || type === ActorType.StoneWall
-
-const supportsLinePlacement = (type?: ActorType) =>
-    isConnectedWall(type) || type === ActorType.Gallery
+const supportsLinePlacement = (type?: ActorType): type is keyof typeof lineConnections =>
+    type === ActorType.Stakewall ||
+    type === ActorType.StoneWall ||
+    type === ActorType.Gallery
 
 export class BuildInteractions {
     private finder: RaycastFinder
@@ -76,7 +80,7 @@ export class BuildInteractions {
             if (preview) preview.root.rotation.y = rotationIndexToDeg(rotation)
         }
         if (this.wallDrag)
-            this.showWallLine(this.snapLine(this.wallDrag.start, this.wallDrag.end))
+            this.showWallLine(snapWallLine(this.wallDrag.start, this.wallDrag.end))
         else this.updateHover(this.hoverPosition)
     }
 
@@ -164,7 +168,7 @@ export class BuildInteractions {
     private setPlaceholder = (type: ActorType) => {
         this.removePlaceholder()
         this.preview = this.createPreview(type, true)
-        if (isConnectedWall(type)) this.previews.add(this.linkPreviews)
+        if (supportsLinePlacement(type)) this.previews.add(this.linkPreviews)
         if (this.preview) this.preview.root.visible = false
     }
 
@@ -244,20 +248,12 @@ export class BuildInteractions {
         if (root.userData.valid !== valid) this.colorPreview(root, valid)
     }
 
-    private snapLine(start: Position, end: Position) {
-        return snapWallLine(
-            start,
-            end,
-            this.player.selectedBuilding !== ActorType.Gallery,
-        )
-    }
-
     private showWallLine(positions: Position[]) {
         const type = this.player.selectedBuilding
         if (!this.preview || !type) return
         const valid = this.canBuild(positions)
         this.showPreview(this.preview, positions[0]!, valid)
-        this.showWallLinks(type, positions, valid)
+        this.showLineConnections(type, positions, valid)
 
         for (let i = 1; i < positions.length; i++) {
             const preview = (this.wallPreviews[i - 1] ??= this.createPreview(
@@ -271,9 +267,9 @@ export class BuildInteractions {
         }
     }
 
-    private showWallLinks(type: ActorType, positions: Position[], valid: boolean) {
+    private showLineConnections(type: ActorType, positions: Position[], valid: boolean) {
         this.linkPreviews.clear()
-        if (!isConnectedWall(type)) return
+        if (!supportsLinePlacement(type)) return
 
         const planned = new Set(positions.map(wallTileKey))
         const world = this.game.world
@@ -284,7 +280,11 @@ export class BuildInteractions {
             if (!tile) return
             if (planned.has(wallTileKey(position))) return tile.height
             const actor = tile.buildingId && this.game.getActorById(tile.buildingId)
-            if (actor && actor.type === type && actor.player === this.player) {
+            if (
+                actor &&
+                actor.type === type &&
+                (type === ActorType.Gallery || actor.player === this.player)
+            ) {
                 return tile.height
             }
         }
@@ -292,7 +292,7 @@ export class BuildInteractions {
         for (const position of positions) {
             const tile = world.hasTile(position)
             if (!tile) continue
-            const links = findWallLinks(
+            const links = lineConnections[type].findLinks(
                 position,
                 tile.height,
                 neighborHeight,
@@ -310,7 +310,7 @@ export class BuildInteractions {
             )
             updateScale(origin)
             for (const link of links) {
-                for (const { mesh, matrix } of connectedWallPieces[type](link)) {
+                for (const { mesh, matrix } of lineConnections[type].pieces(link)) {
                     const piece = new Mesh(mesh.geometry, material)
                     piece.matrixAutoUpdate = false
                     piece.matrix.copy(matrix)
@@ -343,7 +343,7 @@ export class BuildInteractions {
         const end = this.finder.findPositionByMouseEvent(event)
         const type = this.player.selectedBuilding
         if (end && type && supportsLinePlacement(type)) {
-            const positions = this.snapLine(drag.start, end)
+            const positions = snapWallLine(drag.start, end)
             if (this.place(positions, [this.preview, ...this.wallPreviews])) {
                 this.setPlaceholder(type)
             }
@@ -403,7 +403,7 @@ export class BuildInteractions {
             const valid = this.canBuild([position])
             this.showPreview(this.preview, position, valid)
             const type = this.player.selectedBuilding
-            if (type) this.showWallLinks(type, [position], valid)
+            if (type) this.showLineConnections(type, [position], valid)
         } else {
             this.preview.root.visible = false
             this.linkPreviews.clear()
@@ -422,7 +422,7 @@ export class BuildInteractions {
             if (!position || (position[0] === drag.end[0] && position[1] === drag.end[1]))
                 return
             drag.end = position
-            this.showWallLine(this.snapLine(drag.start, position))
+            this.showWallLine(snapWallLine(drag.start, position))
         } else {
             this.updateHover(position)
         }

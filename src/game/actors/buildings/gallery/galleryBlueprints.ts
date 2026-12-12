@@ -7,6 +7,7 @@ import { type TileCodeGrid } from '+game/world/tileCodes'
 import { Group } from 'three'
 
 import { boards, brace, plank, timberDeck } from '../timberModel'
+import { galleryJoinOffsets } from './galleryJoins'
 
 const stairLength = 4
 const stairCenter = -0.5
@@ -84,12 +85,7 @@ export const galleryBlueprint = blueprint(
             offset: [0, 0],
             height: deckHeight,
             links: [],
-            joins: [
-                [0, -1],
-                [0, 1],
-                [-1, 0],
-                [1, 0],
-            ],
+            joins: galleryJoinOffsets,
         },
     ],
 )
