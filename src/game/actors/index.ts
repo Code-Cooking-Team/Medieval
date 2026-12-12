@@ -22,6 +22,7 @@ import { HunterHutActor } from './buildings/hunterHut/HunterHutActor'
 import { HunterHutRenderer } from './buildings/hunterHut/HunterHutRenderer'
 import { StakewallActor } from './buildings/stakewall/StakewallActor'
 import { StakewallRenderer } from './buildings/stakewall/StakewallRenderer'
+import { StoneWallActor, StoneWallRenderer } from './buildings/stoneWall/StoneWallActor'
 import { TimberGateActor } from './buildings/timberGate/TimberGateActor'
 import { TimberGateRenderer } from './buildings/timberGate/TimberGateRenderer'
 import { WoodCampActor } from './buildings/woodCamp/WoodCampActor'
@@ -49,6 +50,7 @@ export const actorRenderers = [
     HunterHutRenderer,
     BarracksRenderer,
     StakewallRenderer,
+    StoneWallRenderer,
     TimberGateRenderer,
     GalleryRenderer,
     GalleryStairsRenderer,
@@ -92,6 +94,10 @@ export const actorByType: Record<
     [ActorType.Stakewall]: {
         actorClass: StakewallActor,
         blueprint: buildingBlueprints[ActorType.Stakewall],
+    },
+    [ActorType.StoneWall]: {
+        actorClass: StoneWallActor,
+        blueprint: buildingBlueprints[ActorType.StoneWall],
     },
     [ActorType.TimberGate]: {
         actorClass: TimberGateActor,

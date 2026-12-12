@@ -1,5 +1,14 @@
 import { actorByType } from '+game/actors'
 import { isConstructionType } from '+game/actors/buildings/construction/costs'
+import {
+    palisadeLinkPieces,
+    stoneWallLinkPieces,
+} from '+game/actors/buildings/walls/wallLinkModels'
+import {
+    findWallLinks,
+    ownsWallLink,
+    wallTileKey,
+} from '+game/actors/buildings/walls/wallLinks'
 import { isBuildingActor } from '+game/actors/helpers'
 import { CAMERA_GESTURE_START } from '+game/core/RTSCamera'
 import { type Game } from '+game/Game'
@@ -8,7 +17,7 @@ import { type Renderer } from '+game/Renderer'
 import { ActorType, type Position } from '+game/types'
 import { rotationIndexToDeg } from '+helpers/math'
 import { randomSeed } from '+helpers/random'
-import { updateObjectPosition } from '+helpers/three'
+import { updateObjectPosition, updateScale } from '+helpers/three'
 
 import { type UnsubscribeFunction } from 'emittery'
 import { Mesh, MeshBasicMaterial, Object3D } from 'three'
@@ -21,8 +30,16 @@ interface Preview {
     seed?: number
 }
 
+const connectedWallPieces = {
+    [ActorType.Stakewall]: palisadeLinkPieces,
+    [ActorType.StoneWall]: stoneWallLinkPieces,
+}
+
+const isConnectedWall = (type?: ActorType): type is keyof typeof connectedWallPieces =>
+    type === ActorType.Stakewall || type === ActorType.StoneWall
+
 const supportsLinePlacement = (type?: ActorType) =>
-    type === ActorType.Stakewall || type === ActorType.Gallery
+    isConnectedWall(type) || type === ActorType.Gallery
 
 export class BuildInteractions {
     private finder: RaycastFinder
@@ -30,6 +47,7 @@ export class BuildInteractions {
     private hoverPosition?: Position
     private previews = new Object3D()
     private wallPreviews: Preview[] = []
+    private linkPreviews = new Object3D()
     private wallDrag?: { pointerId: number; start: Position; end: Position }
     private ignoreClick = false
     private el: HTMLCanvasElement
@@ -146,6 +164,7 @@ export class BuildInteractions {
     private setPlaceholder = (type: ActorType) => {
         this.removePlaceholder()
         this.preview = this.createPreview(type, true)
+        if (isConnectedWall(type)) this.previews.add(this.linkPreviews)
         if (this.preview) this.preview.root.visible = false
     }
 
@@ -164,6 +183,7 @@ export class BuildInteractions {
         }
         for (const { root } of this.wallPreviews) this.previews.remove(root)
         this.wallPreviews = []
+        this.linkPreviews.clear()
     }
 
     private canBuild(positions: Position[]) {
@@ -237,6 +257,7 @@ export class BuildInteractions {
         if (!this.preview || !type) return
         const valid = this.canBuild(positions)
         this.showPreview(this.preview, positions[0]!, valid)
+        this.showWallLinks(type, positions, valid)
 
         for (let i = 1; i < positions.length; i++) {
             const preview = (this.wallPreviews[i - 1] ??= this.createPreview(
@@ -247,6 +268,56 @@ export class BuildInteractions {
         }
         for (let i = positions.length - 1; i < this.wallPreviews.length; i++) {
             this.wallPreviews[i]!.root.visible = false
+        }
+    }
+
+    private showWallLinks(type: ActorType, positions: Position[], valid: boolean) {
+        this.linkPreviews.clear()
+        if (!isConnectedWall(type)) return
+
+        const planned = new Set(positions.map(wallTileKey))
+        const world = this.game.world
+        const [width, height] = world.getSize()
+        const material = valid ? this.validMaterial : this.invalidMaterial
+        const neighborHeight = (position: Position) => {
+            const tile = world.hasTile(position)
+            if (!tile) return
+            if (planned.has(wallTileKey(position))) return tile.height
+            const actor = tile.buildingId && this.game.getActorById(tile.buildingId)
+            if (actor && actor.type === type && actor.player === this.player) {
+                return tile.height
+            }
+        }
+
+        for (const position of positions) {
+            const tile = world.hasTile(position)
+            if (!tile) continue
+            const links = findWallLinks(
+                position,
+                tile.height,
+                neighborHeight,
+                (neighbor) =>
+                    !planned.has(wallTileKey(neighbor)) ||
+                    ownsWallLink(position, neighbor),
+            )
+            if (!links.length) continue
+
+            const origin = new Object3D()
+            updateObjectPosition(
+                origin,
+                [position[0] - width / 2, position[1] - height / 2],
+                tile.height,
+            )
+            updateScale(origin)
+            for (const link of links) {
+                for (const { mesh, matrix } of connectedWallPieces[type](link)) {
+                    const piece = new Mesh(mesh.geometry, material)
+                    piece.matrixAutoUpdate = false
+                    piece.matrix.copy(matrix)
+                    origin.add(piece)
+                }
+            }
+            this.linkPreviews.add(origin)
         }
     }
 
@@ -328,8 +399,15 @@ export class BuildInteractions {
     private updateHover(position?: Position) {
         this.hoverPosition = position
         if (!this.preview) return
-        if (position) this.showPreview(this.preview, position, this.canBuild([position]))
-        else this.preview.root.visible = false
+        if (position) {
+            const valid = this.canBuild([position])
+            this.showPreview(this.preview, position, valid)
+            const type = this.player.selectedBuilding
+            if (type) this.showWallLinks(type, [position], valid)
+        } else {
+            this.preview.root.visible = false
+            this.linkPreviews.clear()
+        }
     }
 
     private handleMove = (event: PointerEvent) => {

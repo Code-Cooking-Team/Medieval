@@ -267,6 +267,7 @@ const buildSections = Object.entries(actorTypesByCategory)
     .filter(({ options }) => options.length > 0)
 
 function buildingName(type: ConstructionType) {
+    if (type === ActorType.StoneWall) return 'Stone Wall'
     if (type === ActorType.TimberGate) return 'Timber Gate'
     if (type === ActorType.Gallery) return 'Timber Gallery'
     if (type === ActorType.GalleryStairs) return 'Gallery Stairs'

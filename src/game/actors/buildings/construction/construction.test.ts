@@ -3,6 +3,7 @@ import { BarracksActor } from '+game/actors/buildings/barracks/BarracksActor'
 import { GuildhallActor } from '+game/actors/buildings/guildhall/GuildhallActor'
 import { HouseActor } from '+game/actors/buildings/house/HouseActor'
 import { StakewallActor } from '+game/actors/buildings/stakewall/StakewallActor'
+import { StoneWallActor } from '+game/actors/buildings/stoneWall/StoneWallActor'
 import { WoodCampActor } from '+game/actors/buildings/woodCamp/WoodCampActor'
 import { TreeActor } from '+game/actors/flora/tree/TreeActor'
 import { HumanActor } from '+game/actors/units/human/HumanActor'
@@ -214,6 +215,22 @@ test('a stakewall site reserves its footprint while keeping the tile walkable', 
     walker.path = [{ x: 19, y: 20 }]
     walker.move()
     expect(walker.position).toEqual([20, 20])
+})
+
+test('a completed stone wall blocks movement, survives reload and can be removed', () => {
+    const { game, human, sites } = fixture()
+    const position: Position = [19, 20]
+    const [site] = sites(ActorType.StoneWall, [position]) as [ConstructionSiteActor]
+    expect(game.world.getTile(position).canWalk).toBe(true)
+    site.deliver(human.profession as BuilderProfession, site.remainingWood)
+
+    const loaded = Game.fromJSON(JSON.parse(JSON.stringify(game.toJSON())))
+    const [wall] = loaded.findActorsByType(ActorType.StoneWall)
+    expect(wall).toBeInstanceOf(StoneWallActor)
+    expect(wall?.position).toEqual(position)
+    expect(loaded.world.getTile(position).canWalk).toBe(false)
+    loaded.removeActor(wall!)
+    expect(loaded.world.getTile(position).canWalk).toBe(true)
 })
 
 test('loads unfinished legacy footprints as walkable terrain', () => {

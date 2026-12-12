@@ -3,6 +3,7 @@ import { guildhallBlueprint } from '+game/actors/buildings/guildhall/GuildhallBl
 import { houseBlueprint } from '+game/actors/buildings/house/HouseBlueprint'
 import { hunterHutBlueprint } from '+game/actors/buildings/hunterHut/HunterHutBlueprint'
 import { stakewallBlueprint } from '+game/actors/buildings/stakewall/StakewallBlueprint'
+import { stoneWallBlueprint } from '+game/actors/buildings/stoneWall/StoneWallBlueprint'
 import { woodCampBlueprint } from '+game/actors/buildings/woodCamp/WoodCampBlueprint'
 import { type ActorBlueprint, ActorType } from '+game/types'
 
@@ -18,6 +19,7 @@ export const buildingBlueprints = {
     [ActorType.Gallery]: galleryBlueprint,
     [ActorType.GalleryStairs]: galleryStairsBlueprint,
     [ActorType.Stakewall]: stakewallBlueprint,
+    [ActorType.StoneWall]: stoneWallBlueprint,
     [ActorType.TimberGate]: timberGateBlueprint,
     [ActorType.WoodCamp]: woodCampBlueprint,
 } satisfies Record<ConstructionType, ActorBlueprint>

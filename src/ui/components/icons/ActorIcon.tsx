@@ -25,6 +25,7 @@ const icons = {
     [ActorType.HunterHut]: House,
     [ActorType.Barracks]: Castle,
     [ActorType.Stakewall]: Fence,
+    [ActorType.StoneWall]: Castle,
     [ActorType.TimberGate]: DoorOpen,
     [ActorType.Gallery]: Warehouse,
     [ActorType.GalleryStairs]: Hammer,

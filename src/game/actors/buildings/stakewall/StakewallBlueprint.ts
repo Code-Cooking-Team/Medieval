@@ -4,14 +4,30 @@ import { type TileCodeGrid } from '+game/world/tileCodes'
 import { seededRandom } from '+helpers/random'
 import { loadGLTF } from '+helpers/three'
 
-import { Mesh } from 'three'
+import { type Material, Mesh, MeshStandardMaterial } from 'three'
 
+import { worldWallMaterial } from '../walls/wallMaterials'
 import stakewallUrl from './models/wall.gltf'
 
 const stakewallModel = loadGLTF(stakewallUrl).then((model) => {
+    const materials = new Map<MeshStandardMaterial, MeshStandardMaterial>()
+    const applyWoodGrain = (material: Material) => {
+        if (!(material instanceof MeshStandardMaterial)) return material
+        const existing = materials.get(material)
+        if (existing) return existing
+        const textured = worldWallMaterial(
+            material,
+            material.name === 'wood' ? 'wood' : 'coping',
+        )
+        materials.set(material, textured)
+        return textured
+    }
     // Keep decorative posts within the blocked tile, even when the model rotates.
     model.traverse((node) => {
         if (!(node instanceof Mesh)) return
+        node.material = Array.isArray(node.material)
+            ? node.material.map(applyWoodGrain)
+            : applyWoodGrain(node.material)
         const positions = node.geometry.getAttribute('position')
         let radius = 0
         for (let i = 0; i < positions.count; i++) {

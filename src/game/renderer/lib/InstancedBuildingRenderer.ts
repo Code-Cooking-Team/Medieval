@@ -9,9 +9,9 @@ import { ActorRenderer } from './ActorRenderer'
 import { BuildingBatch, type BuildingSlot } from './BuildingBatch'
 import { type BuildingModel, type BuildingPrimitive } from './BuildingModel'
 
-interface Placement {
+interface Placement<State> {
     level: number
-    modelState: number
+    modelState: State | undefined
     outlined: boolean
     matrix: Matrix4
     primitives: BuildingPrimitive[]
@@ -20,8 +20,9 @@ interface Placement {
 
 export abstract class InstancedBuildingRenderer<
     TActor extends BuildingActor,
+    State = number,
 > extends ActorRenderer<TActor> {
-    private placements = new Map<TActor, Placement>()
+    private placements = new Map<TActor, Placement<State>>()
     private batches = new Map<string, BuildingBatch>()
     private outlinedBatches = new Map<string, BuildingBatch>()
     private cameraPosition = new Vector3()
@@ -127,11 +128,15 @@ export abstract class InstancedBuildingRenderer<
         this.placements.clear()
     }
 
-    protected getModelState(_actor: TActor): number {
-        return 0
+    protected getModelState(_actor: TActor): State | undefined {
+        return undefined
     }
 
-    protected getActorPrimitives(actor: TActor, level: number, _state: number) {
+    protected getActorPrimitives(
+        actor: TActor,
+        level: number,
+        _state: State | undefined,
+    ) {
         return this.buildingModel.getPrimitives(level, actor.seed)
     }
 
@@ -168,7 +173,7 @@ export abstract class InstancedBuildingRenderer<
         return batch
     }
 
-    private release(placement: Placement) {
+    private release(placement: Placement<State>) {
         for (const { batch, slot } of placement.slots) batch.remove(slot)
     }
 }

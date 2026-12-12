@@ -1,21 +1,18 @@
 import { config } from '+config'
-import { actorByType } from '+game/actors'
-import { InstancedBuildingRenderer } from '+game/renderer/lib/InstancedBuildingRenderer'
 import { ActorType } from '+game/types'
 import { type Tile } from '+game/world/Tile'
 
 import { AxesHelper } from 'three'
 
+import { ConnectedWallRenderer } from '../walls/ConnectedWallRenderer'
+import { palisadeLinkPieces } from '../walls/wallLinkModels'
 import { type StakewallActor } from './StakewallActor'
-import { type StakewallBlueprint } from './StakewallBlueprint'
+import { stakewallBlueprint } from './StakewallBlueprint'
 
-export class StakewallRenderer extends InstancedBuildingRenderer<StakewallActor> {
+export class StakewallRenderer extends ConnectedWallRenderer<StakewallActor> {
     public actorType = ActorType.Stakewall
-
-    protected get buildingModel() {
-        return (actorByType[ActorType.Stakewall].blueprint as StakewallBlueprint)
-            .buildingModel
-    }
+    protected buildingModel = stakewallBlueprint.buildingModel
+    protected linkPieces = palisadeLinkPieces
 
     public createActorModel(actor: StakewallActor, tile: Tile) {
         const { group, interactionShape } = super.createActorModel(actor, tile)
