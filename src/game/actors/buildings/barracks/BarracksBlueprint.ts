@@ -4,9 +4,12 @@ import { type ActorBlueprint } from '+game/types'
 import { type TileCodeGrid } from '+game/world/tileCodes'
 import { loadGLTF } from '+helpers/three'
 
+import { prepareBuildingLod } from '../prepareBuildingLod'
 import url from './models/barracks.gltf'
 
-const barracksModel = loadGLTF(url)
+const barracksModel = loadGLTF(url).then((root) =>
+    prepareBuildingLod(root, 'lod_near', ['lod_far']),
+)
 
 export class BarracksBlueprint implements ActorBlueprint {
     // prettier-ignore

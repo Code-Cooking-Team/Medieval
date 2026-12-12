@@ -6,6 +6,7 @@ import { loadGLTF } from '+helpers/three'
 
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 
+import { prepareBuildingLod } from '../prepareBuildingLod'
 import { applyGuildhallFlame } from './guildhallFlame'
 import url from './models/guildhallv3.gltf'
 
@@ -28,6 +29,7 @@ const sideRoutes = [-2, 2].flatMap((x, side): BuildingSurface[] => {
 })
 const guildhallModel = loadGLTF(url)
     .then(applyGuildhallFlame)
+    .then((root) => prepareBuildingLod(root, 'lod_near', ['lod_far']))
     .then((root) => {
         const material = new MeshStandardMaterial({ color: 0x60442e })
         const stairs = new Group()

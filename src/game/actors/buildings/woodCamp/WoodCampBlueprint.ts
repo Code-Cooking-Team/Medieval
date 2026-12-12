@@ -3,9 +3,12 @@ import { type ActorBlueprint, type Position } from '+game/types'
 import { type TileCodeGrid } from '+game/world/tileCodes'
 import { loadGLTF } from '+helpers/three'
 
+import { prepareBuildingLod } from '../prepareBuildingLod'
 import woodCampUrl from './models/woodCamp.gltf'
 
-const woodCampModel = loadGLTF(woodCampUrl)
+const woodCampModel = loadGLTF(woodCampUrl).then((root) =>
+    prepareBuildingLod(root, 'lod_near', ['lod_far']),
+)
 
 export class WoodCampBlueprint implements ActorBlueprint {
     public readonly grid: TileCodeGrid = [
