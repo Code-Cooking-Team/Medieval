@@ -4,9 +4,18 @@ import { type TileCodeGrid } from '+game/world/tileCodes'
 
 import { BoxGeometry, Group, Mesh } from 'three'
 
-import { stoneWallCoping, stoneWallMasonry } from '../walls/wallLinkModels'
-
-const height = 3.93
+import {
+    stoneDeckSurface,
+    stoneFootingGeometry,
+    stoneWallBodyBottom,
+    stoneWallBodyTop,
+    stoneWallCoping,
+    stoneWallCopingTop,
+    stoneWallCopingWidth,
+    stoneWallHeight as height,
+    stoneWallMasonry,
+    stoneWallWidth,
+} from '../walls/wallLinkModels'
 
 function createStoneWallModel() {
     const group = new Group()
@@ -15,17 +24,20 @@ function createStoneWallModel() {
         bottom: number,
         top: number,
         material = stoneWallMasonry,
+        footing = false,
     ) => {
-        const mesh = new Mesh(new BoxGeometry(width, top - bottom, width), material)
+        const depth = top - bottom
+        const geometry = footing ? stoneFootingGeometry(width, depth) : new BoxGeometry(width, depth, width)
+        const mesh = new Mesh(geometry, material)
         mesh.position.y = (top + bottom) / 2
         mesh.castShadow = mesh.receiveShadow = true
         group.add(mesh)
     }
 
-    block(0.67, -0.2, 3.21)
-    block(0.72, 3.21, 3.35, stoneWallCoping)
-    block(0.43, 3.34, 3.82)
-    block(0.49, 3.82, height, stoneWallCoping)
+    block(stoneWallWidth, stoneWallBodyBottom, stoneWallBodyTop, stoneWallMasonry, true)
+    block(stoneWallCopingWidth, stoneWallBodyTop, stoneWallCopingTop, stoneDeckSurface, true)
+    block(0.43, stoneWallBodyTop + 0.13, height - 0.11)
+    block(0.49, height - 0.11, height, stoneWallCoping)
     return group
 }
 

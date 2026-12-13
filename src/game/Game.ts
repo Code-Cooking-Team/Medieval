@@ -9,7 +9,7 @@ import { ConstructionSiteActor } from './actors/buildings/construction/Construct
 import { type ConstructionType } from './actors/buildings/construction/costs'
 import type { GuildhallActor } from './actors/buildings/guildhall/GuildhallActor'
 import type { HunterHutActor } from './actors/buildings/hunterHut/HunterHutActor'
-import { TimberGateActor } from './actors/buildings/timberGate/TimberGateActor'
+import { GateActor } from './actors/buildings/gate/GateActor'
 import { BushActor } from './actors/flora/bush/BushActor'
 import type { TreeActor } from './actors/flora/tree/TreeActor'
 import {
@@ -221,7 +221,7 @@ export class Game {
             })
         }
         if (actor instanceof ConstructionSiteActor) actor.unassign()
-        if (actor instanceof TimberGateActor) actor.setOpen(true)
+        if (actor instanceof GateActor) actor.setOpen(true)
         if (isBuildingActor(actor)) {
             if (!(actor instanceof ConstructionSiteActor)) {
                 this.restoreBuildingTerrain(actor)

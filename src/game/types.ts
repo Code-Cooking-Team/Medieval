@@ -20,8 +20,11 @@ export enum ActorType {
     Stakewall = 'Stakewall',
     StoneWall = 'StoneWall',
     TimberGate = 'TimberGate',
+    StoneGate = 'StoneGate',
     Gallery = 'Gallery',
+    StoneGallery = 'StoneGallery',
     GalleryStairs = 'GalleryStairs',
+    StoneGalleryStairs = 'StoneGalleryStairs',
     ConstructionSite = 'ConstructionSite',
 
     Torch = 'Torch',
@@ -43,12 +46,17 @@ export const actorTypesByCategory = {
         ActorType.HunterHut,
         ActorType.Barracks,
     ],
-    Fortifications: [
+    'Timber fortifications': [
         ActorType.Stakewall,
-        ActorType.StoneWall,
         ActorType.TimberGate,
         ActorType.Gallery,
         ActorType.GalleryStairs,
+    ],
+    'Stone fortifications': [
+        ActorType.StoneWall,
+        ActorType.StoneGate,
+        ActorType.StoneGallery,
+        ActorType.StoneGalleryStairs,
     ],
     Other: [
         ActorType.Torch,

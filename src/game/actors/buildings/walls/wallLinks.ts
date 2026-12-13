@@ -1,5 +1,5 @@
 import { MAX_STEP_HEIGHT } from '+game/core/StandingSurfaces'
-import { type Position } from '+game/types'
+import { ActorType, type Position } from '+game/types'
 
 export type WallLink = { dx: number; dz: number; rise: number }
 
@@ -49,3 +49,38 @@ export function findWallLinks(
 
 export const ownsWallLink = ([x, z]: Position, [endX, endZ]: Position) =>
     endZ > z || (endZ === z && endX > x)
+
+const isMasonryWall = (type: ActorType) =>
+    type === ActorType.StoneWall || type === ActorType.StoneGallery
+
+export function findMixedPalisadeLinks(
+    type: ActorType,
+    position: Position,
+    height: number,
+    neighborAt: (position: Position) => { type: ActorType; height: number } | undefined,
+) {
+    const fromPalisade = type === ActorType.Stakewall
+    if (!fromPalisade && !isMasonryWall(type)) return []
+
+    return findWallLinks(
+        position,
+        height,
+        (position) => {
+            const neighbor = neighborAt(position)
+            if (
+                neighbor &&
+                (neighbor.type === ActorType.Stakewall || isMasonryWall(neighbor.type))
+            )
+                return neighbor.height
+        },
+        (position) => {
+            const neighbor = neighborAt(position)
+            return (
+                !!neighbor &&
+                (fromPalisade
+                    ? isMasonryWall(neighbor.type)
+                    : neighbor.type === ActorType.Stakewall)
+            )
+        },
+    )
+}

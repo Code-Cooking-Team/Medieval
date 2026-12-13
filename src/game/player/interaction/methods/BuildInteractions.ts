@@ -2,13 +2,19 @@ import { actorByType } from '+game/actors'
 import { isConstructionType } from '+game/actors/buildings/construction/costs'
 import {
     findGalleryLinks,
+    galleryAngle,
+    galleryHeight,
+    galleryJoinKind,
     galleryLinkPieces,
+    isGalleryType,
 } from '+game/actors/buildings/gallery/galleryJoins'
 import {
     palisadeLinkPieces,
-    stoneWallLinkPieces,
-} from '+game/actors/buildings/walls/wallLinkModels'
+    stakewallBlueprint,
+} from '+game/actors/buildings/stakewall/StakewallBlueprint'
+import { stoneWallLinkPieces } from '+game/actors/buildings/walls/wallLinkModels'
 import {
+    findMixedPalisadeLinks,
     findWallLinks,
     ownsWallLink,
     wallTileKey,
@@ -35,15 +41,17 @@ interface Preview {
 }
 
 const lineConnections = {
-    [ActorType.Stakewall]: { findLinks: findWallLinks, pieces: palisadeLinkPieces },
-    [ActorType.StoneWall]: { findLinks: findWallLinks, pieces: stoneWallLinkPieces },
-    [ActorType.Gallery]: { findLinks: findGalleryLinks, pieces: galleryLinkPieces },
+    [ActorType.Stakewall]: findWallLinks,
+    [ActorType.StoneWall]: findWallLinks,
+    [ActorType.Gallery]: findGalleryLinks,
+    [ActorType.StoneGallery]: findGalleryLinks,
 }
 
 const supportsLinePlacement = (type?: ActorType): type is keyof typeof lineConnections =>
     type === ActorType.Stakewall ||
     type === ActorType.StoneWall ||
-    type === ActorType.Gallery
+    type === ActorType.Gallery ||
+    type === ActorType.StoneGallery
 
 export class BuildInteractions {
     private finder: RaycastFinder
@@ -143,7 +151,7 @@ export class BuildInteractions {
         root.add(model)
         this.previews.add(root)
 
-        void promise.then(() => {
+        void promise.then(async () => {
             model.traverse((object) => {
                 if (object instanceof Mesh) {
                     object.castShadow = false
@@ -151,6 +159,12 @@ export class BuildInteractions {
                 }
             })
             this.colorPreview(root, root.userData.valid)
+            if (!supportsLinePlacement(type) || root !== this.preview?.root) return
+            await stakewallBlueprint.buildingModel.ready
+            if (root !== this.preview?.root) return
+            if (this.wallDrag)
+                this.showWallLine(snapWallLine(this.wallDrag.start, this.wallDrag.end))
+            else this.updateHover(this.hoverPosition)
         })
 
         return { root, seed }
@@ -253,7 +267,6 @@ export class BuildInteractions {
         if (!this.preview || !type) return
         const valid = this.canBuild(positions)
         this.showPreview(this.preview, positions[0]!, valid)
-        this.showLineConnections(type, positions, valid)
 
         for (let i = 1; i < positions.length; i++) {
             const preview = (this.wallPreviews[i - 1] ??= this.createPreview(
@@ -262,6 +275,7 @@ export class BuildInteractions {
             )!)
             this.showPreview(preview, positions[i]!, valid)
         }
+        this.showLineConnections(type, positions, valid)
         for (let i = positions.length - 1; i < this.wallPreviews.length; i++) {
             this.wallPreviews[i]!.root.visible = false
         }
@@ -271,36 +285,65 @@ export class BuildInteractions {
         this.linkPreviews.clear()
         if (!supportsLinePlacement(type)) return
 
+        const gallery = isGalleryType(type)
         const planned = new Set(positions.map(wallTileKey))
         const world = this.game.world
         const [width, height] = world.getSize()
         const material = valid ? this.validMaterial : this.invalidMaterial
+        const actorAt = (position: Position) => {
+            const buildingId = world.hasTile(position)?.buildingId
+            return buildingId ? this.game.getActorById(buildingId) : undefined
+        }
+        const neighborType = (position: Position) => {
+            if (planned.has(wallTileKey(position))) return type
+            const actor = actorAt(position)
+            if (!actor) return
+            if (gallery ? isGalleryType(actor.type) : actor.type === type && actor.player === this.player) {
+                return actor.type
+            }
+        }
         const neighborHeight = (position: Position) => {
             const tile = world.hasTile(position)
+            const adjacent = neighborType(position)
+            if (!tile || adjacent === undefined) return
+            return tile.height + (gallery ? galleryHeight(adjacent) : 0)
+        }
+        const wallAt = (position: Position) => {
+            const tile = world.hasTile(position)
             if (!tile) return
-            if (planned.has(wallTileKey(position))) return tile.height
-            const actor = tile.buildingId && this.game.getActorById(tile.buildingId)
-            if (
-                actor &&
-                actor.type === type &&
-                (type === ActorType.Gallery || actor.player === this.player)
-            ) {
-                return tile.height
+            if (planned.has(wallTileKey(position))) return { type, height: tile.height }
+            const actor = actorAt(position)
+            if (actor?.player === this.player) {
+                return { type: actor.type, height: tile.height }
             }
         }
 
-        for (const position of positions) {
+        for (const [index, position] of positions.entries()) {
             const tile = world.hasTile(position)
             if (!tile) continue
-            const links = lineConnections[type].findLinks(
+            const links = lineConnections[type](
                 position,
-                tile.height,
+                tile.height + (gallery ? galleryHeight(type) : 0),
                 neighborHeight,
-                (neighbor) =>
-                    !planned.has(wallTileKey(neighbor)) ||
-                    ownsWallLink(position, neighbor),
+                () => true,
             )
-            if (!links.length) continue
+            const mixedLinks = findMixedPalisadeLinks(type, position, tile.height, wallAt)
+            const galleryLinks = gallery
+                ? links.map((link) => ({
+                      ...link,
+                      neighborType: neighborType([position[0] + link.dx, position[1] + link.dz])!,
+                  }))
+                : []
+            if (gallery) {
+                const sameMaterial = galleryLinks.filter((link) => link.neighborType === type)
+                const preview = index === 0 ? this.preview : this.wallPreviews[index - 1]
+                if (preview) {
+                    preview.root.rotation.y =
+                        galleryAngle(sameMaterial.length ? sameMaterial : links) ??
+                        rotationIndexToDeg(this.player.selectedBuildingRotation)
+                }
+            }
+            if (!links.length && !mixedLinks.length) continue
 
             const origin = new Object3D()
             updateObjectPosition(
@@ -309,13 +352,29 @@ export class BuildInteractions {
                 tile.height,
             )
             updateScale(origin)
-            for (const link of links) {
-                for (const { mesh, matrix } of lineConnections[type].pieces(link)) {
-                    const piece = new Mesh(mesh.geometry, material)
-                    piece.matrixAutoUpdate = false
-                    piece.matrix.copy(matrix)
-                    origin.add(piece)
+            const pieces = links.flatMap((link, linkIndex) => {
+                const neighbor: Position = [position[0] + link.dx, position[1] + link.dz]
+                if (planned.has(wallTileKey(neighbor)) && !ownsWallLink(position, neighbor))
+                    return []
+                const galleryLink = galleryLinks[linkIndex]
+                if (galleryLink) {
+                    return galleryLinkPieces(
+                        link,
+                        type,
+                        galleryLink.neighborType,
+                        galleryJoinKind(type, galleryLink, galleryLinks),
+                    )
                 }
+                return type === ActorType.Stakewall
+                    ? palisadeLinkPieces(link)
+                    : stoneWallLinkPieces(link)
+            })
+            pieces.push(...mixedLinks.flatMap((link) => palisadeLinkPieces(link)))
+            for (const { mesh, matrix } of pieces) {
+                const piece = new Mesh(mesh.geometry, material)
+                piece.matrixAutoUpdate = false
+                piece.matrix.copy(matrix)
+                origin.add(piece)
             }
             this.linkPreviews.add(origin)
         }

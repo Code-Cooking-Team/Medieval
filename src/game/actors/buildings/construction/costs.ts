@@ -9,8 +9,11 @@ export const constructionCosts = {
     [ActorType.Stakewall]: 30,
     [ActorType.StoneWall]: 60,
     [ActorType.TimberGate]: 90,
+    [ActorType.StoneGate]: 120,
     [ActorType.Gallery]: 40,
+    [ActorType.StoneGallery]: 60,
     [ActorType.GalleryStairs]: 30,
+    [ActorType.StoneGalleryStairs]: 60,
 }
 
 export type ConstructionType = keyof typeof constructionCosts

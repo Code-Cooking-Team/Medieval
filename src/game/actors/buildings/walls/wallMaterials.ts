@@ -1,9 +1,17 @@
 import { config } from '+config'
 
 import { type MeshStandardMaterial } from 'three'
-import { fwidth, materialColor, mix, normalWorldGeometry, positionWorld } from 'three/tsl'
+import {
+    cameraViewMatrix,
+    fwidth,
+    materialColor,
+    mix,
+    normalWorldGeometry,
+    positionWorld,
+    vec3,
+} from 'three/tsl'
 
-type WallSurface = 'wood' | 'masonry' | 'coping'
+type WallSurface = 'wood' | 'masonry' | 'coping' | 'deck'
 
 export function worldWallMaterial(source: MeshStandardMaterial, surface: WallSurface) {
     const p = positionWorld.div(config.renderer.tileSize)
@@ -50,10 +58,20 @@ export function worldWallMaterial(source: MeshStandardMaterial, surface: WallSur
         return mix(0.93, mix(0.64, stoneTone.add(1.06), joints), visible)
     }
 
-    const normal = normalWorldGeometry.abs().pow(3)
-    const facing = normal.x.div(normal.x.add(normal.z).max(0.001))
-    const sides = mix(masonryFace(p.x), masonryFace(p.z), facing)
-    const pattern = surface === 'masonry' ? mix(sides, 1.03, normal.y) : 1
+    const normal = normalWorldGeometry.abs()
+    const diagonal = normal.x.min(normal.z).greaterThan(normal.x.max(normal.z).mul(0.5))
+    const oppositeSigns = normalWorldGeometry.x.mul(normalWorldGeometry.z).lessThan(0)
+    const diagonalAxis = oppositeSigns.select(p.x.add(p.z), p.x.sub(p.z)).mul(Math.SQRT1_2)
+    const straightAxis = normal.x.greaterThan(normal.z).select(p.z, p.x)
+    const sides = masonryFace(diagonal.select(diagonalAxis, straightAxis))
+    const pattern = surface === 'masonry' ? mix(sides, 1.03, normal.y.pow(3)) : 1
     const tone = broad.add(grain.mul(0.028)).add(1).mul(pattern)
-    return Object.assign(source.clone(), { colorNode: materialColor.mul(tone) })
+    const material = Object.assign(source.clone(), { colorNode: materialColor.mul(tone) })
+    if (surface === 'coping') {
+        // The small differences in grade between adjoining slabs should not shade the triangulation.
+        material.normalNode = normalWorldGeometry.y.greaterThan(0.9).select(
+            vec3(0, 1, 0).transformDirection(cameraViewMatrix),
+                )
+    }
+    return material
 }

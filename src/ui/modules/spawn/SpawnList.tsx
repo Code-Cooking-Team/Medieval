@@ -14,8 +14,11 @@ interface SpawnListProps {
 const actorLabels: Partial<Record<ActorType, string>> = {
     [ActorType.StoneWall]: 'Stone Wall',
     [ActorType.TimberGate]: 'Timber Gate',
+    [ActorType.StoneGate]: 'Stone Gate',
     [ActorType.Gallery]: 'Timber Gallery',
-    [ActorType.GalleryStairs]: 'Gallery Stairs',
+    [ActorType.StoneGallery]: 'Stone Gallery',
+    [ActorType.GalleryStairs]: 'Timber Stairs',
+    [ActorType.StoneGalleryStairs]: 'Stone Stairs',
     [ActorType.SmallRock]: 'Small rock (1 × 1)',
     [ActorType.MediumRock]: 'Medium rock (2 × 2)',
     [ActorType.LargeRock]: 'Large rock (3 × 3)',
@@ -93,10 +96,11 @@ export const SpawnList = ({ game, humanPlayer }: SpawnListProps) => {
             )}
             {categories.map(([category, actorTypes]) => (
                 <div key={category} className="flex flex-col gap-2">
-                    <div>{category}</div>
+                    <h3 className="m-0 text-sm font-semibold text-game-gold">{category}</h3>
                     {actorTypes.map((actorType) => (
                         <Button
                             key={actorType}
+                            className="justify-start text-left [&>svg]:shrink-0"
                             icon={<ActorIcon type={actorType} />}
                             label={`${selectedBuilding === actorType ? '✓ ' : ''}${actorLabels[actorType] ?? actorType} (${counts[actorType] ?? 0})`}
                             onClick={() => humanPlayer.selectBuilding(actorType)}

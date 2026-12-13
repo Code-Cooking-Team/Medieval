@@ -1,77 +1,10 @@
-import {
-    BoxGeometry,
-    type BufferGeometry,
-    ConeGeometry,
-    ExtrudeGeometry,
-    Matrix4,
-    MeshStandardMaterial,
-    Shape,
-} from 'three'
+import { TIMBER_GALLERY_HEIGHT } from '+game/core/StandingSurfaces'
+import { type BuildingPrimitive } from '+game/renderer/lib/BuildingModel'
+
+import { BoxGeometry, CylinderGeometry, Matrix4, MeshStandardMaterial } from 'three'
 
 import { type WallLink } from './wallLinks'
 import { worldWallMaterial } from './wallMaterials'
-
-export type WallPiece = {
-    mesh: {
-        geometry: BufferGeometry
-        material: MeshStandardMaterial
-        castShadow: boolean
-        receiveShadow: boolean
-    }
-    matrix: Matrix4
-}
-
-const timber = worldWallMaterial(
-    new MeshStandardMaterial({ color: 0x59402f, roughness: 0.96 }),
-    'wood',
-)
-const endGrain = worldWallMaterial(
-    new MeshStandardMaterial({ color: 0x796250, roughness: 0.98 }),
-    'coping',
-)
-const timberBody = {
-    geometry: new BoxGeometry(1, 1, 0.27),
-    material: timber,
-    castShadow: true,
-    receiveShadow: true,
-}
-const timberTip = {
-    geometry: new ConeGeometry(0.23, 0.55, 5),
-    material: endGrain,
-    castShadow: true,
-    receiveShadow: true,
-}
-
-export function palisadeLinkPieces({ dx, dz, rise }: WallLink): WallPiece[] {
-    const length = Math.hypot(dx, dz)
-    const frame = new Matrix4().makeRotationY(-Math.atan2(dz, dx))
-    const body = new Matrix4().set(
-        length,
-        0,
-        0,
-        length / 2,
-        rise,
-        3.14,
-        0,
-        1.37 + rise / 2,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-    )
-    const stake = new Matrix4().makeScale(0.38, 3.18, 1.35)
-    stake.setPosition(length / 2, 1.42 + rise / 2, 0)
-    const tip = new Matrix4().makeTranslation(length / 2, 3.26 + rise / 2, 0)
-    return [
-        { mesh: timberBody, matrix: body.premultiply(frame) },
-        { mesh: timberBody, matrix: stake.premultiply(frame) },
-        { mesh: timberTip, matrix: tip.premultiply(frame) },
-    ]
-}
 
 export const stoneWallMasonry = worldWallMaterial(
     new MeshStandardMaterial({
@@ -88,39 +21,59 @@ export const stoneWallCoping = worldWallMaterial(
     'coping',
 )
 
-const straightStone = new BoxGeometry(1, 1, 0.61)
+export const stoneDeckSurface = worldWallMaterial(stoneWallCoping, 'deck')
 
-// The sides spread into two triangular shoulders across a diagonal tile corner.
-const diagonalFootprint = new Shape()
-diagonalFootprint.moveTo(-0.5, -0.2)
-diagonalFootprint.lineTo(0, -0.32)
-diagonalFootprint.lineTo(0.5, -0.2)
-diagonalFootprint.lineTo(0.5, 0.2)
-diagonalFootprint.lineTo(0, 0.32)
-diagonalFootprint.lineTo(-0.5, 0.2)
-diagonalFootprint.closePath()
-const diagonalStone = new ExtrudeGeometry(diagonalFootprint, {
-    depth: 1,
-    bevelEnabled: false,
-})
-    .rotateX(Math.PI / 2)
-    .translate(0, 0.5, 0)
+export const stoneWallBodyTop = TIMBER_GALLERY_HEIGHT + 0.36
+export const stoneWallBodyBottom = -0.2
 
-export function stoneWallLinkPieces({ dx, dz, rise }: WallLink): WallPiece[] {
+export const stoneWallCopingTop = stoneWallBodyTop + 0.14
+export const stoneWallHeight = stoneWallBodyTop + 0.72
+export const stoneWallWidth = 0.67
+export const stoneWallCopingWidth = 0.72
+export const stoneWallSpanWidth = stoneWallWidth - 0.002
+
+export function stoneFootingGeometry(width: number, height: number) {
+    // Chamfer the corners so each face lines up with a cardinal or diagonal span.
+    const bevelAngle = Math.PI / 8
+    const radius = width / (2 * Math.cos(bevelAngle))
+    const geometry = new CylinderGeometry(radius, radius, height, 8, 1, false, bevelAngle).toNonIndexed()
+    geometry.computeVertexNormals()
+    return geometry
+}
+
+const stoneSpan = new BoxGeometry(1, 1, stoneWallSpanWidth)
+const copingSpan = new BoxGeometry(1, 1, stoneWallCopingWidth - 0.002)
+
+export function stoneWallLinkPieces({ dx, dz, rise }: WallLink): BuildingPrimitive[] {
     const length = Math.hypot(dx, dz)
-    const matrix = new Matrix4().makeScale(length, 3.38, 1)
+    const height = stoneWallBodyTop - stoneWallBodyBottom
+    const matrix = new Matrix4().makeScale(length, height, 1)
     // Keep the masonry courses level. The lower span meets a taller block as a step.
-    matrix.setPosition(length / 2, 1.49 + Math.min(0, rise), 0)
-    matrix.premultiply(new Matrix4().makeRotationY(-Math.atan2(dz, dx)))
+    matrix.setPosition(length / 2, stoneWallBodyBottom + height / 2 + Math.min(0, rise), 0)
+    const orientation = new Matrix4().makeRotationY(-Math.atan2(dz, dx))
+    matrix.premultiply(orientation)
+    const copingHeight = stoneWallCopingTop - stoneWallBodyTop - 0.001
+    const coping = new Matrix4().makeScale(length, copingHeight, 1)
+    coping.setPosition(length / 2, stoneWallBodyTop + copingHeight / 2 + Math.min(0, rise), 0)
+    coping.premultiply(orientation)
     return [
         {
             mesh: {
-                geometry: dx && dz ? diagonalStone : straightStone,
+                geometry: stoneSpan,
                 material: stoneWallMasonry,
                 castShadow: true,
                 receiveShadow: true,
             },
             matrix,
+        },
+        {
+            mesh: {
+                geometry: copingSpan,
+                material: stoneDeckSurface,
+                castShadow: true,
+                receiveShadow: true,
+            },
+            matrix: coping,
         },
     ]
 }

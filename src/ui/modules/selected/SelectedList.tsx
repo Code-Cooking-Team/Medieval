@@ -6,7 +6,7 @@ import {
 } from '+game/actors/buildings/construction/costs'
 import type { GuildhallActor } from '+game/actors/buildings/guildhall/GuildhallActor'
 import type { HunterHutActor } from '+game/actors/buildings/hunterHut/HunterHutActor'
-import { TimberGateActor } from '+game/actors/buildings/timberGate/TimberGateActor'
+import { GateActor } from '+game/actors/buildings/gate/GateActor'
 import {
     hasWoodStorage,
     isGuildhallActor,
@@ -97,10 +97,10 @@ export const SelectedList = ({ humanPlayer, renderer }: SelectedListProps) => {
             !singleActor.isDead()
         return (
             <div
-                className="game-actor-details"
+                className={`game-actor-details ${showBuildPicker ? 'game-build-picker' : ''}`}
                 key="single-selection"
                 style={{
-                    overflow: 'visible',
+                    overflow: showBuildPicker ? undefined : 'visible',
                     minHeight: showBuildPicker ? 64 : 76,
                     flexDirection: showBuildPicker ? 'column' : 'row',
                     paddingLeft: !showBuildPicker && renderer ? 152 : 16,
@@ -151,7 +151,7 @@ export const SelectedList = ({ humanPlayer, renderer }: SelectedListProps) => {
                         )}
                     </div>
                 )}
-                {singleActor instanceof TimberGateActor &&
+                {singleActor instanceof GateActor &&
                     singleActor.player === humanPlayer && (
                         <GateControls key={singleActor.id} gate={singleActor} />
                     )}
@@ -163,6 +163,19 @@ export const SelectedList = ({ humanPlayer, renderer }: SelectedListProps) => {
                         setShowPicker={setShowBuildPicker}
                     />
                 )}
+            </div>
+        )
+    }
+
+    if (showGroupBuildPicker) {
+        return (
+            <div className="game-actor-details game-build-picker" key="group-build-picker">
+                <BuildControls
+                    humans={selectedHumans}
+                    player={humanPlayer}
+                    showPicker
+                    setShowPicker={setShowGroupBuildPicker}
+                />
             </div>
         )
     }
@@ -226,7 +239,7 @@ export const SelectedList = ({ humanPlayer, renderer }: SelectedListProps) => {
                 key={selectedHumans.map((actor) => actor.id).join(',')}
                 humans={selectedHumans}
                 player={humanPlayer}
-                showPicker={showGroupBuildPicker}
+                showPicker={false}
                 setShowPicker={setShowGroupBuildPicker}
             />
         </div>
@@ -268,9 +281,12 @@ const buildSections = Object.entries(actorTypesByCategory)
 
 function buildingName(type: ConstructionType) {
     if (type === ActorType.StoneWall) return 'Stone Wall'
+    if (type === ActorType.StoneGate) return 'Stone Gate'
     if (type === ActorType.TimberGate) return 'Timber Gate'
     if (type === ActorType.Gallery) return 'Timber Gallery'
-    if (type === ActorType.GalleryStairs) return 'Gallery Stairs'
+    if (type === ActorType.StoneGallery) return 'Stone Gallery'
+    if (type === ActorType.GalleryStairs) return 'Timber Stairs'
+    if (type === ActorType.StoneGalleryStairs) return 'Stone Stairs'
     return type === ActorType.WoodCamp ? 'Wood Camp' : type
 }
 
@@ -294,7 +310,7 @@ const HumanDetails = ({ human, player }: { human: HumanActor; player: HumanPlaye
     )
 }
 
-const GateControls = ({ gate }: { gate: TimberGateActor }) => {
+const GateControls = ({ gate }: { gate: GateActor }) => {
     const [open, setOpen] = useState(gate.open)
     const [occupied, setOccupied] = useState(false)
     const action = open ? 'Close gate' : 'Open gate'
@@ -353,12 +369,13 @@ const BuildControls = ({
                         onClick={() => setShowPicker(false)}
                     />
                     {buildSections.map(({ label, options }) => (
-                        <div key={label} className="flex w-full flex-col items-end gap-2">
-                            <div>{label}</div>
-                            <div className="flex flex-wrap justify-end gap-2">
+                        <div key={label} className="flex w-full flex-col gap-2">
+                            <h3 className="m-0 text-sm font-semibold text-game-gold">{label}</h3>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                                 {options.map((type) => (
                                     <Button
                                         key={type}
+                                        className="justify-start text-left [&>svg]:shrink-0"
                                         icon={<ActorIcon type={type} />}
                                         label={buildingName(type)}
                                         onClick={() => {
